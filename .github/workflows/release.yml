@@ -5,6 +5,12 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the validated manifest version as a stable release
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
@@ -78,11 +84,12 @@ jobs:
             Duelist-Codex-*.zip.sha256
   publish:
     needs: package
-    if: github.ref_type == 'tag' && github.event.repository.private == false
+    if: github.event.repository.private == false && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: codex-installable
@@ -91,4 +98,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Duelist Codex $GITHUB_REF_NAME" --generate-notes Duelist-Codex-*.zip Duelist-Codex-*.zip.sha256
+          version=$(python -c 'import json; print(json.load(open("mod/mod.json"))["version"])')
+          tag="v$version"
+          notes="RELEASE-$version.md"
+          test -f "$notes"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "$tag"
+            target=(--verify-tag)
+          else
+            target=(--target "$GITHUB_SHA")
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" "${target[@]}" --title "Duelist Codex $version" --notes-file "$notes" --latest "Duelist-Codex-$version.zip" "Duelist-Codex-$version.zip.sha256"
