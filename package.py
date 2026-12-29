@@ -15,7 +15,7 @@ if args.update_url:
     if u.scheme!='https' or u.netloc!='github.com' or u.query or u.fragment or not re.fullmatch(r'/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?',u.path): p.error('Use the HTTPS URL of the existing dedicated GitHub repository')
     manifest['updateUrl']=args.update_url.rstrip('/')
 output=args.output or root/f"Duelist-Codex-{manifest['version']}.zip"
-expected={'mod.json','README.txt','code/main.js','code/deck-builder.js','code/opponent-select.js','ui/codex.css','i18n/it.json'}
+expected={'menus.json','mod.json','README.txt','code/main.js','code/deck-builder.js','code/opponent-select.js','ui/codex.css','i18n/it.json','assets/news/release-13-public-hero.png','assets/news/release-20-builder.png','assets/news/release-20-review.png','assets/news/release-21-live.png'}
 actual={x.relative_to(mod).as_posix() for x in mod.rglob('*') if x.is_file()}
 assert actual==expected,actual
 with ZipFile(output,'w',compression=ZIP_DEFLATED,compresslevel=9) as z:
