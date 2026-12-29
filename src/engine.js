@@ -1,4 +1,13 @@
+import {fusionHint,synchroHint,linkHint} from './summon-model.js';
+import {luaEvidence} from './lua-evidence.js';
+import {xyzIntent,xyzAdjustment,xpMaterials,xpPathsFor,structuralTargetGate} from './xyz-plan.js';
+import {engineRelations} from './effect-graph.js';
+import {resourceFit} from './resource-fit.js';
+import {deckEvolution} from './evolution.js';
+import {cardCopyLimit,quantities} from './copy-guide.js';
+import {synchroIntent,synchroAdjustment,liveBuildPlan} from './build-plan.js';
 import { relicGraph, relicFingerprint } from './relic-graph.js';
+import {balanceMinimum,balanceSnapshot,balanceAdjustment} from './balance.js';
 /* Duelist Codex: deterministic, read-only evidence model. No effects are executed. */
 const BITS = Object.freeze({ MONSTER: 1, SPELL: 2, TRAP: 4, NORMAL: 16, FUSION: 64, RITUAL: 128, TUNER: 4096, SYNCHRO: 8192, XYZ: 8388608, LINK: 67108864 });
 const EXTRA_MASK = BITS.FUSION | BITS.SYNCHRO | BITS.XYZ | BITS.LINK;
@@ -116,27 +125,28 @@ function materialHint(card, deck, context) {
   const type=cardType(card), lvl=levelOf(card), text=String(card?.desc||'');
   if(!(type&EXTRA_MASK)&&!(type&BITS.RITUAL))return null;
   const bodies=deck.filter(c=>c.id!==card.id&&isMonster(c)&&!isExtra(c));
-  if(type&BITS.FUSION){
-    // Only explicit names on the material line; no Fusion substitute claim. Quotes elsewhere are effects.
-    const line=text.split(/\r?\n/,1)[0].split(/[.;]/,1)[0];
-    const quoted=[...line.matchAll(/(?:(\d+)\s+)?["“”]([^"“”\n]+)["“”]/g)];
-    const materials=quoted.flatMap(m=>Array(Math.min(5,Math.max(1,Number(m[1])||1))).fill(normalize(m[2])));
-    if(!materials.length||materials.some(name=>!context.nameIndex.has(name)))return {code:'materials-unverified',method:'Fusion'};
-    const remaining=countIds(bodies.map(c=>normalize(c.name)));
-    const missing=[];for(const name of materials){if(!remaining.get(name))missing.push(name);else remaining.set(name,remaining.get(name)-1);}
-    const spell=context.relics.some(r=>r.key==='fusion_time')||deck.some(c=>normalize(c.name)==='polymerization'||/\bfusion summon\b/.test(normalize(c.desc))&&(cardType(c)&BITS.SPELL));
-    if(missing.length||!spell)return {code:'materials-missing',method:'Fusion',missing,spellMissing:!spell};
-    return {code:'materials-proxy',method:'Fusion',materials};
-  }
-  if(type&BITS.SYNCHRO){
-    const tuners=bodies.filter(c=>cardType(c)&BITS.TUNER),others=bodies.filter(c=>!(cardType(c)&BITS.TUNER));
-    // Bounded subset DP for nominal levels only, not a verified on-board combo.
-    const levels=new Set([0]); for(const c of others){const l=levelOf(c);if(l<1||l>lvl)continue;for(const old of [...levels])if(old+l<=lvl)levels.add(old+l);}
-    return {code:tuners.some(t=>levelOf(t)<lvl&&levels.has(lvl-levelOf(t)))?'materials-proxy':'materials-missing',method:'Synchro'};
-  }
-  if(type&BITS.XYZ){const same=bodies.filter(c=>levelOf(c)===lvl);const match=/([2-5])\s+level \d+\s+monsters/i.exec(text);const need=match?Number(match[1]):2;return {code:same.length>=need?'materials-proxy':'materials-missing',method:'Xyz'};}
+  if(type&BITS.FUSION)return fusionHint(card,deck,context);
+  if(type&BITS.SYNCHRO)return synchroHint(card,deck);
+  if(type&BITS.LINK)return linkHint(card,deck);
+  if(type&BITS.XYZ){const spec=xpMaterials(card);return {code:!spec?'materials-unverified':xpPathsFor(card,deck,context).length?'materials-proxy':'materials-missing',method:'Xyz'};}
   if(type&BITS.RITUAL){const partners=deck.some(c=>cardType(c)&BITS.SPELL&&/\britual summon\b/.test(normalize(c.desc))&&(describes(c,card)||/\bany ritual monster\b/.test(normalize(c.desc))));return {code:partners?'materials-proxy':'materials-missing',method:'Ritual'};}
   return {code:'materials-unverified',method:'Link'};
+}
+function namedSummonGate(card,context){
+ const text=String(card?.desc||'').replace(/\s+/g,' '),deck=context.deck.filter(c=>c.id!==card.id&&!isExtra(c)),has=name=>deck.some(c=>normalize(c.name)===name);
+ // Exact printed tribute + summon paths. Only apply when both named pieces resolve to actual cards.
+ const target=/special summon 1 ["“]([^"”]+)["”] from your (?:hand(?: or (?:your )?deck)?|deck)/i.exec(text);
+ const cost=/tribute 1 ["“]([^"”]+)["”];/i.exec(text);
+ if(target&&cost){const names=[normalize(cost[1]),normalize(target[1])];if(names.every(n=>context.nameIndex.has(n))){const missing=names.filter(n=>!has(n));if(missing.length)return {code:'combo-piece-missing',missing};}}
+ // Level Up! requires a controlled LV and the exact printed next monster in hand or Deck.
+ if(/send 1 face-up ["“]LV["”] monster you control.{0,90}special summon 1 ["“]LV["”] monster that is mentioned/i.test(text)){
+  const lv=deck.filter(c=>/\bLV\d+\b/i.test(c.name)),pairs=lv.some(c=>exactMentions(c.desc).some(n=>/\blv\d+\b/i.test(n)&&has(n)&&n!==normalize(c.name)));
+  if(!pairs)return {code:'lv-pair-missing'};
+ }
+ // A printed exclusive summoner cannot be counted as a ready payoff without that named card.
+ const exclusive=/must (?:first )?be special summoned (?:by|with) ["“]([^"”]+)["”]/i.exec(text);
+ if(exclusive&&normalize(exclusive[1])!==normalize(card.name)&&context.nameIndex.has(normalize(exclusive[1]))&&!has(normalize(exclusive[1])))return {code:'combo-piece-missing',missing:[normalize(exclusive[1])]};
+ return null;
 }
 function nominalExtraRole(card,context){
   if(!isMonster(card)||isExtra(card)||levelOf(card)<1)return null;
@@ -166,7 +176,9 @@ function buildContext(run,content,settings={}) {
   const signature=unique(array(loadout.cards).map(x=>typeof x==='number'?index.get(x):nameIndex.get(normalize(x))).filter(Boolean));
   const relics=unique(array(run?.artifacts).map(String)).map(k=>artifactDetail(content,k));
   const routeCatalog={fusionMaterials:content?.fusionMaterials||{},packs:new Map(array(content?.packs).map(p=>[String(p.id),p])),artifacts:content?.artifacts||{},artifactInfo:content?.artifactInfo||{},curses:content?.curses||{}};
-  return {index,nameIndex,marks,deck,pool,poolCards,deckIds,routeCatalog,deckCounts:countIds(deckIds),ownedCounts:countIds(pool),signature,relics,character,loadout,characterIndex:Number(run?.character)||0,variant:Number(run?.variant)||0,round:Number(run?.round)||0,loop:Number(run?.loop)||0,copyLimit:relics.some(r=>r.key==='broken_limiter')?Infinity:3,gameVersion:String(content?.version||content?.gameVersion||'unknown'),runtimeVersionVerified:Boolean(content?.version||content?.gameVersion),compatibilityTarget:'0.2.70',markOrigin:run?.card_marks&&typeof run.card_marks==='object'?'live-run':'saved-profile',runRef:run?.started_at!=null?String(run.started_at):run?.history_id?String(run.history_id):null};
+  const cutoff=run?.new_cards_from,newCardIds=new Set(Number.isInteger(cutoff)&&cutoff>=0&&cutoff<array(run?.pool).length?array(run.pool).slice(cutoff).map(asId).filter(Boolean):[]);
+  const context={index,nameIndex,marks,deck,pool,poolCards,deckIds,newCardIds,routeCatalog,deckCounts:countIds(deckIds),ownedCounts:countIds(pool),signature,relics,character,loadout,characterIndex:Number(run?.character)||0,variant:Number(run?.variant)||0,round:Number(run?.round)||0,loop:Number(run?.loop)||0,cardLimits:run?.deck_rules?.cards||{},copyLimit:relics.some(r=>r.key==='broken_limiter')?Infinity:relics.some(r=>r.key==='cursed_singleton_pact')?1:run?.deck_rules&&'copies'in run.deck_rules?(run.deck_rules.copies==null?Infinity:Math.max(0,Number(run.deck_rules.copies)||0)):3,gameVersion:String(content?.version||content?.gameVersion||'unknown'),runtimeVersionVerified:Boolean(content?.version||content?.gameVersion),compatibilityTarget:'0.2.70',markOrigin:run?.card_marks&&typeof run.card_marks==='object'?'live-run':'saved-profile',runRef:run?.started_at!=null?String(run.started_at):run?.history_id?String(run.history_id):null,planningMinimum:balanceMinimum(run,character)};
+  context.synchroPlan=synchroIntent(context);context.xyzPlan=xyzIntent(context);context.balance=balanceSnapshot(context);return context;
 }
 function scoreCard(id,context,{location='deck'}={}) {
   const card=context.index.get(Number(id)); if(!card)return null;
@@ -176,7 +188,8 @@ function scoreCard(id,context,{location='deck'}={}) {
   const uniqueOthers=[...new Map(others.map(c=>[c.id,c])).values()];
   const add=(code,value,details={})=>{points+=value;evidence.push({code,...details,points:value});};
   const family=uniqueOthers.filter(c=>familyOverlap(c,card));
-  const named=uniqueOthers.filter(c=>describes(card,c)||describes(c,card));
+  const narrowOpponent=normalize(card.desc).match(/^when your opponent activates ["“]([^"”]+)["”]/);
+  const named=uniqueOthers.filter(c=>(!narrowOpponent||normalize(c.name)!==narrowOpponent[1])&&(describes(card,c)||describes(c,card)));
   if(family.length)add('deck-family',Math.min(5,2+family.length),{cardIds:family.slice(0,8).map(c=>c.id)});
   if(named.length)add('deck-reference',Math.min(5,3+named.length),{cardIds:named.slice(0,8).map(c=>c.id)});
   const exact=context.signature.some(c=>c.id===card.id);
@@ -191,7 +204,7 @@ function scoreCard(id,context,{location='deck'}={}) {
   if(poolRelated.length&&(poolRelated.length>=2||role.length||exact)){add('pool-support',Math.min(4,2+poolRelated.length),{cardIds:poolRelated.slice(0,6).map(c=>c.id)});if(!family.length&&!named.length&&!exact)warnings.push({code:'pool-conditional'});}
   const nominal=nominalExtraRole(card,context);
   if(nominal){add('nominal-extra-role',5,{targets:nominal.targets,premise:nominal.premise});warnings.push({code:'board-conditions'});}
-  const lock=String(card.desc||'').match(/(?:you )?cannot (?:normal or special summon|special summon|summon)[^.;\n]{0,160}(?:except|unless)[^.;\n]{1,100}/i);
+  const lock=String(card.desc||'').match(/(?:you )?cannot (?:normal or special summon|special summon|summon)[^.;\n]{0,160}(?:except|unless)[^.;\n]{1,100}|(?:you )?cannot normal summon(?:\/set)? during the turn you activate this effect/i);
   if(lock)warnings.push({code:'summon-lock',restriction:lock[0]});
   const relicPoints=context.relics.map(relic=>relicMatches(card,relic,context));
   const relevant=relicPoints.flatMap(r=>r.hits);
@@ -201,23 +214,47 @@ function scoreCard(id,context,{location='deck'}={}) {
   if(graphPoints&&nonRelicPoints+Math.min(4,statPoints)<MIN_SCORE)warnings.push({code:'relic-graph-conditional'});
   const penalty=relicPoints.reduce((a,r)=>a+r.penalty,0);points-=penalty;
   if(penalty)warnings.push({code:'relic-penalty'});
-  const count=context.deckCounts.get(Number(id))||0,owned=context.ownedCounts.get(Number(id))||0;
+  const typed=resourceFit(card,context.deck);
+  for(const fit of typed){add(fit.code,fit.points,{...fit});if(fit.role==='access'&&!role.includes('extend'))role.push('extend');if(fit.role==='recovery'&&!role.includes('recover'))role.push('recover');if(fit.role==='interact'&&!role.includes('interact'))role.push('interact');}
+  const relations=engineRelations(card,context.deck,{synchro:!!context.synchroPlan});
+  for(const fit of relations.evidence){add(fit.code,fit.points,fit);if(fit.role==='interact'&&!role.includes('interact'))role.push('interact');}
+  warnings.push(...relations.warnings);
+  const adjustment=balanceAdjustment(card,context),line=synchroAdjustment(card,context),xyz=xyzAdjustment(card,context);points+=adjustment.points+line.points+xyz.points;evidence.push(...adjustment.evidence,...line.evidence,...xyz.evidence);warnings.push(...adjustment.warnings,...line.warnings,...xyz.warnings);for(const x of xyz.evidence){if(x.role==='recover'&&!role.includes('recover'))role.push('recover');if(x.role==='access'&&!role.includes('search'))role.push('search');if(x.role==='extend'&&!role.includes('extend'))role.push('extend');} const gate=structuralTargetGate(card,context.deck);if(gate)warnings.push(gate);const script=luaEvidence(card,role,gate);if(script)evidence.push(script);
+  if(xyz.evidence.some(x=>['xyz-family-extender','xyz-open-field-extender','xyz-field-spell-extender'].includes(x.code)))for(let i=warnings.length-1;i>=0;i--)if(['balance-high-saturation','balance-dependent','board-conditions'].includes(warnings[i].code))warnings.splice(i,1);
+  // Selected complementary material/revival is stronger evidence than a sparse pool-only association.
+  if(line.evidence.some(e=>['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-gy-setup'].includes(e.code)&&e.cardIds?.length))
+    for(let i=warnings.length-1;i>=0;i--)if(warnings[i].code==='pool-conditional')warnings.splice(i,1);
+  const count=context.deckCounts.get(Number(id))||0,owned=context.ownedCounts.get(Number(id))||0,limit=cardCopyLimit(context,card);
+ const copyAdvice=location==='deck'?quantities(card,context,{...line,evidence:[...line.evidence,...xyz.evidence]}):null;
+ if(copyAdvice&&count>=copyAdvice.target&&owned>count){warnings.push({code:'copy-target-reached'});points-=4;}
+
   const missingMaterials=materialHint(card,context.deck,context);
   if(missingMaterials&&missingMaterials.code!=='materials-proxy')warnings.push(missingMaterials);
   else if(missingMaterials)evidence.push(missingMaterials);
   if ((cardType(card)&BITS.SPELL)&&/\bfusion summon\b/i.test(card.desc||'')&&!context.deck.some(c=>cardType(c)&BITS.FUSION)) warnings.push({code:'fusion-extra-missing'});
+  const namedGate=namedSummonGate(card,context);if(namedGate)warnings.push(namedGate);
   // Named tutor needs a plausible physical target in the selected deck; never confuse cost and effect.
   if(role.includes('search')){
     const match=/add\s+(.{1,160}?)\s+from (?:your |the )?deck to (?:your |the )?hand/i.exec(String(card.desc||'').replace(/\s+/g,' '));
-    if(match){const terms=exactMentions(match[1].split(/except/i)[0]).filter(t=>t!==normalize(card.name));if(terms.length&&!uniqueOthers.some(c=>terms.some(t=>containsFamily(c,t))))warnings.push({code:'target-missing',targets:terms});}
+    if(match){const terms=exactMentions(match[1].split(/except/i)[0]).filter(t=>t!==normalize(card.name));if(terms.length&&!uniqueOthers.some(c=>terms.some(t=>containsFamily(c,t)))){const preceding=String(card.desc||'').replace(/\s+/g,' ').slice(Math.max(0,match.index-28),match.index);warnings.push({code:/can also\s*$/i.test(preceding)?'optional-target-missing':'target-missing',targets:terms});}}
   }
-  if(location==='shop'&&owned>=context.copyLimit)warnings.push({code:'owned-at-limit',owned});
-  if(count>=context.copyLimit)warnings.push({code:'deck-at-limit',count});
+  if(location==='shop'&&owned>=limit)warnings.push({code:'owned-at-limit',owned});
+  if(count>=limit)warnings.push({code:'deck-at-limit',count});
   if(mark===-1)warnings.push({code:'player-avoid'});
+  // A strong selected Xyz plan should not advertise every normal body merely
+  // because stat relics and the body quota reward it. Keep these honest fallback
+  // candidates; broad interaction/search and genuinely connected resources stay.
+  if(context.xyzPlan?.paths.some(p=>p.paths.length)&&context.balance.main>=12&&!family.length&&!named.length&&!exact&&!typed.length&&!relations.evidence.length&&!xyz.evidence.length&&adjustment.evidence.some(e=>e.code==='balance-body')&&!adjustment.evidence.some(e=>['balance-interaction','balance-recovery','balance-search','balance-engine-access','balance-direct-access','balance-draw'].includes(e.code)))warnings.push({code:'xyz-fallback-body'});
+  if(context.balance.main>=12&&!isMonster(card)&&!gate&&
+    !typed.length&&!relations.evidence.length&&!xyz.evidence.length&&!line.evidence.length&&
+    !adjustment.evidence.some(e=>['balance-interaction','balance-recovery','balance-search','balance-engine-access','balance-direct-access','balance-draw'].includes(e.code))&&
+    !nominal&&!(named.length&&role.length))warnings.push({code:'no-supported-effect'});
+  if(warnings.some(w=>w.code==='engine-conflict-gy'||w.code==='engine-missing-response-cost'||w.code==='engine-missing-recovery-target'))points-=12;
+  if(warnings.some(w=>w.code==='engine-missing-recruit-target'))points-=2; // useful only as an explicitly conditional body fallback
   points=Math.max(0,Math.min(MAX_SCORE,points));
-  const relevantCondition=family.length||named.length||exact||poolRelated.length||nominal||graphPoints;
-  const blocked=warnings.some(w=>['relic-graph-conditional','materials-missing','materials-unverified','fusion-extra-missing','target-missing','board-conditions','summon-lock','pool-conditional','owned-at-limit','deck-at-limit','player-avoid','relic-penalty'].includes(w.code));
-  return {cardId:Number(id),name:String(card.name||id),score:points,mark,owned,inDeck:count,roles:role,evidence,warnings,recommendation:points>=MIN_SCORE&&Boolean(relevantCondition)&&!blocked?(missingMaterials?'conditional':'suggested'):(points>=MIN_SCORE&&Boolean(relevantCondition)||graphPoints>0)&&!warnings.some(w=>['owned-at-limit','deck-at-limit','player-avoid','relic-penalty'].includes(w.code))?'conditional':'none',evidenceKind:'static-hypothesis'};
+  const relevantCondition=family.length||named.length||exact||poolRelated.length||nominal||graphPoints||adjustment.evidence.length||line.evidence.length||typed.length||relations.evidence.length||xyz.evidence.length;
+  const blocked=warnings.some(w=>w.code.startsWith('structure-')||w.code.startsWith('xyz-missing-')||w.code==='xyz-rankup-materials-unverified'||w.code==='xyz-fallback-body'||w.code==='no-supported-effect'||['combo-piece-missing','lv-pair-missing','copy-target-reached','balance-dependent','balance-equip-saturation','balance-high-saturation','relic-graph-conditional','materials-missing','materials-unverified','fusion-extra-missing','target-missing','board-conditions','summon-lock','pool-conditional','owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recruit-target','engine-situational-response','engine-missing-recovery-target','engine-thin-recovery'].includes(w.code));
+  return {cardId:Number(id),name:String(card.name||id),score:points,balancePriority:adjustment.priority+line.priority+xyz.priority,mark,owned,inDeck:count,copyAdvice,roles:role,evidence,warnings,recommendation:gate?.hard||warnings.some(w=>w.code==='xyz-missing-rankup-route'||w.code==='xyz-missing-recovery-route')?'none':points>=MIN_SCORE&&Boolean(relevantCondition)&&!blocked?(missingMaterials?'conditional':'suggested'):(points>=MIN_SCORE&&Boolean(relevantCondition)||graphPoints>0)&&!warnings.some(w=>['owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recovery-target'].includes(w.code))?'conditional':'none',evidenceKind:'static-hypothesis'};
 }
 function rankCards(ids,context,location='deck') { return unique(ids.map(Number)).map(id=>context.getScore?context.getScore(id,location):scoreCard(id,context,{location})).filter(Boolean).sort((a,b)=>(b.recommendation==='suggested')-(a.recommendation==='suggested')||b.score-a.score||a.cardId-b.cardId); }
 function analyzePack(pack,context){
@@ -247,9 +284,11 @@ function makeExport(context,ranked,meta={}){
     records.push({id:`mark:${context.characterIndex}:${context.variant}:${runScope}:${id}:${value}`,cardId:id,mark:value,evidenceKind:'observed',scope:context.markOrigin});
   }
   for(const r of ranked){
-    if(r.recommendation!=='none')records.push({id:`suggest:${snapshot}:${r.cardId}`,cardId:r.cardId,score:r.score,recommendation:r.recommendation,evidence:r.evidence,warnings:r.warnings,roles:r.roles,marketStatus:r.marketStatus||null,evidenceKind:'static-hypothesis'});
+    if(r.recommendation!=='none')records.push({id:`suggest:${snapshot}:${r.cardId}`,cardId:r.cardId,score:r.score,recommendation:r.recommendation,evidence:r.evidence,warnings:r.warnings,roles:r.roles,copyAdvice:r.copyAdvice||null,marketStatus:r.marketStatus||null,evidenceKind:'static-hypothesis'});
   }
   for(const p of array(meta.packs)){records.push({id:`pack:${snapshot}:${p.packId}`,packId:p.packId,possibleCards:p.possibleCards,favorites:p.favorites,suggested:p.suggested,top:p.top,evidenceKind:'static-hypothesis'});}
-  return {schemaVersion:1,source:'ygord',mod:'duelist-codex',gameVersion:context.gameVersion,modVersion:'1.2.0',createdAt:new Date().toISOString(),kind:'card-advice',context:{runtimeVersionVerified:context.runtimeVersionVerified,compatibilityTarget:context.compatibilityTarget,runRef:context.runRef,snapshot,scope,characterIndex:context.characterIndex,characterName:context.character.name||'',characterKey:context.character.key||null,variant:context.variant,loadout:context.variant?context.loadout.name||'':context.character.loadout_name||context.character.name||'',round:context.round,loop:context.loop,relics:context.relics.map(r=>r.key),relicFingerprints:context.relics.map(r=>({key:r.key,fingerprint:relicFingerprint(r.description),fusionRecipe:r.fusionRecipe})),deckIds:context.deckIds,mods:array(meta.mods).map(x=>({id:x.id,version:x.version})),coverage:'visible current run; static card catalog; no simulated or observed win rates'},records};
+  for(const row of array(meta.relicRows))records.push({id:`shop-relic:${snapshot}:${row.shopIndex}`,kind:'relic-advice',...row,evidenceKind:'static-hypothesis'});
+  if(meta.forge)records.push({id:`forge:${snapshot}`,kind:'forge-advice',report:meta.forge,evidenceKind:'static-hypothesis'});
+  return {schemaVersion:1,source:'ygord',mod:'duelist-codex',gameVersion:context.gameVersion,modVersion:'1.3.0',buildFlag:'release.1.3.0',createdAt:new Date().toISOString(),kind:'card-advice',context:{runtimeVersionVerified:context.runtimeVersionVerified,compatibilityTarget:context.compatibilityTarget,runRef:context.runRef,snapshot,scope,characterIndex:context.characterIndex,characterName:context.character.name||'',characterKey:context.character.key||null,variant:context.variant,loadout:context.variant?context.loadout.name||'':context.character.loadout_name||context.character.name||'',round:context.round,loop:context.loop,relics:context.relics.map(r=>r.key),relicFingerprints:context.relics.map(r=>({key:r.key,fingerprint:relicFingerprint(r.description),fusionRecipe:r.fusionRecipe})),deckIds:context.deckIds,deckBalance:context.balance,deckGuide:liveBuildPlan(context,id=>context.getScore?context.getScore(id,'deck'):scoreCard(id,context,{location:'deck'})),deckEvolution:scope==='deck'?(context.getEvolution?context.getEvolution():deckEvolution(context)):null,mods:array(meta.mods).map(x=>({id:x.id,version:x.version})),coverage:'visible current run; static card catalog; no simulated or observed win rates'},records};
 }
-export {BITS,MIN_SCORE,buildContext,getRunMarks,variantOf,matchesStatCondition,relicMatches,materialHint,scoreCard,rankCards,analyzePack,forgeHints,makeExport};
+export {roles,BITS,MIN_SCORE,buildContext,getRunMarks,variantOf,matchesStatCondition,relicMatches,materialHint,scoreCard,rankCards,analyzePack,forgeHints,makeExport};

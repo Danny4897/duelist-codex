@@ -1,0 +1,19 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';
+import {buildContext} from '../src/engine.js';import {strategicPlans,spPair} from '../src/strategy-planner.js';
+const base=JSON.parse(readFileSync((process.env.YGORD_FIXTURE_DIR||'../native-fixture')+'/game/content.json')),aio=JSON.parse(execFileSync('python',['-c',`import zipfile,json,sys
+with zipfile.ZipFile(sys.argv[1]) as z: print(z.read('cards/cards.json').decode())`,process.env.YGORD_AIO_FIXTURE_ZIP||'../native-fixture/aio.zip'],{maxBuffer:30*1024*1024}));
+const cards=[...new Map([...base.cards,...aio.add].map(c=>[c.id,c])).values()];const byName=n=>cards.find(c=>c.name===n),byId=new Map(cards.map(c=>[c.id,c]));
+const main=['Battlewasp - Sting the Poison','Battlewasp - Sting the Poison','Battlewasp - Sting the Poison','Battlewasp - Twinbow the Attacker','Battlewasp - Twinbow the Attacker','Battlewasp - Twinbow the Attacker','Battlewasp - Pin the Bullseye','Battlewasp - Pin the Bullseye','Battlewasp - Arbalest the Rapidfire','Battlewasp - Arbalest the Rapidfire','Battlewasp - Dart the Hunter','Speedroid Terrortop','Speedroid Terrortop','Speedroid Taketomborg','Speedroid Taketomborg','Speedroid Red-Eyed Dice','Speedroid Red-Eyed Dice','Speedroid Double Yoyo','Gokipole','Insect Knight','Revival Swarm','Revival Swarm','Foolish Burial','Summoning Swarm','Pot of Greed','Dark Hole','Monster Reborn','Book of Moon','Waboku','Mystical Space Typhoon','D.D. Warrior Lady','Inzektor Dragonfly','Inzektor Centipede','Crystal Beacon','Crystal Blessing','Constellar Kaus','Constellar Pollux','Axe Raider','Vorse Raider','Cyber Tutu','Cyber Gymnast','Malevolent Nuzzler','Mystic Tomato','Sangan'];
+const extra=['Battlewasp - Hama the Conquering Bow','Battlewasp - Azusa the Ghost Bow','Battlewasp - Halberd the Charge','Hi-Speedroid Chanbara','Hi-Speedroid Hagoita','Crystal Wing Synchro Dragon','Stardust Dragon','Black Rose Dragon','Constellar Pleiades','Number 101: Silent Honor ARK'];
+function make(names=main,minimum=20){const all=[...names,...extra].map(byName);assert.ok(all.every(Boolean),names.filter(n=>!byName(n)).join(','));const run={character:0,round:0,variant:0,pool:all.map(c=>c.id),selected:[],deck_rules:{min:minimum,copies:3},card_marks:{},artifacts:[]};return buildContext(run,{...base,cards,characters:[{name:'Shinji Weber',cards:['Battlewasp - Sting the Poison','Battlewasp - Hama the Conquering Bow']}]},{});}
+test('Whole collection planner discovers a real Battlewasp/Speedroid bridge and builds a coherent physical deck',()=>{
+ const ctx=make(),plans=strategicPlans(ctx);assert.ok(plans.length);
+ for(const p of plans){assert.equal(p.main.length,20);for(const id of new Set([...p.main,...p.extra]))assert.ok([...p.main,...p.extra].filter(x=>x===id).length<=Math.min(3,ctx.ownedCounts.get(id)));assert.ok(!p.main.includes(byName('Crystal Beacon').id));}
+ const best=plans[0];assert.ok(best.groups.includes('Battlewasp')&&best.groups.includes('Speedroid'),JSON.stringify(plans.map(x=>[x.name,x.metrics.score])));
+ assert.ok(best.main.filter(id=>/Battlewasp|Speedroid/.test(byId.get(id).name)).length>=11);assert.ok(best.metrics.routeCount>0);assert.ok(best.metrics.cross>0);
+});
+test('Twinbow lock is not treated as unrestricted Machine Synchro access',()=>{const ctx=make(),tw=byName('Battlewasp - Twinbow the Attacker'),sting=byName('Battlewasp - Sting the Poison'),chan=byName('Hi-Speedroid Chanbara');assert.ok(!spPair(tw,sting,[chan],ctx).length);});
+test('Strategy scales with run minimum and never forces incompatible cards into a scarce collection',()=>{
+ const ctx=make(main,30),plans=strategicPlans(ctx);assert.ok(plans.length);for(const p of plans){assert.equal(p.main.length,30);assert.ok(!p.main.includes(byName('Crystal Beacon').id));}
+ const scarce=make(main.slice(0,12),30);assert.equal(strategicPlans(scarce).length,0);
+});
