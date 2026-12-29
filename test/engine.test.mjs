@@ -90,3 +90,230 @@ test('real AIO 3.1.0 additions: locked target predicates, cost, physical prerequ
  const isolated={...empty,relics:[makeRelic('rd_start_arachne_tactics')]};const row=scoreCard(id('Insect Queen'),isolated,{location:'shop'});assert.equal(row.recommendation,'conditional');assert.equal(row.score,1);assert.equal(scoreCard(id('Summoned Skull'),isolated,{location:'shop'}).recommendation,'none');
  const {scorePath}=await import('../src/route-engine.js');const raw=all.get('rd_start_arachne_tactics');const c=context(['Insect Queen','Summoned Skull','Battlewasp - Sting the Poison'],{relics:[]});c.routeCatalog={...c.routeCatalog,artifacts:{...c.routeCatalog.artifacts,[raw.key]:[raw.name,raw.price,raw.description]},artifactInfo:{...c.routeCatalog.artifactInfo,[raw.key]:{}}};const result=scorePath({position:1,boss:false,revealed:false,reward:{relic:{key:raw.key,label:raw.name}},curses:[]},c);assert.equal(result.relic.matches,0);assert.equal(result.relic.conditionalMatches,1);assert.equal(result.relic.points,1);assert.equal(result.relic.conditionalEvidence[0].cardId,id('Insect Queen'));
 });
+
+test('Joey Brooklyn Bladers: sparse board-building takes priority over another Red-Eyes or equip',async()=>{
+ const {balancePlan}=await import('../src/balance.js');
+ const weak=['Red-Eyes Black Dragon','Red-Eyes Black Dragon','Time Wizard','Malevolent Nuzzler','Malevolent Nuzzler','Mage Power','United We Stand','Salamandra','Inferno Fire Blast','Meteor Dragon','Summoned Skull','Graceful Dice','Skull Dice','Second Coin Toss','Baby Dragon','Axe Raider','Fissure','Shield & Sword','Sakuretsu Armor','Cyber Shield'];
+ const available=['Gearfried the Iron Knight','Goblin Attack Force','Hayabusa Knight','D.D. Warrior','Reinforcement of the Army','Mystical Space Typhoon','Monster Reborn','Pot of Greed','Red-Eyes Black Dragon'];
+ const c=context([...weak,...available],{character:'Joey Wheeler',relics:['blade'],selected:weak.map((_,i)=>i)});
+ assert.equal(c.balance.main,20);assert.ok(c.balance.bodyGap>=4);assert.equal(c.balance.evidenceKind,'static-hypothesis');
+ const normal=scoreCard(id('Gearfried the Iron Knight'),c),boss=scoreCard(id('Red-Eyes Black Dragon'),c);
+ assert.equal(normal.recommendation,'suggested');assert.ok(normal.evidence.some(e=>e.code==='balance-body'));
+ assert.notEqual(boss.recommendation,'suggested');assert.ok(boss.warnings.some(w=>w.code==='balance-dependent'));
+ assert.ok(scoreCard(id('Pot of Greed'),c).evidence.some(e=>e.code==='balance-draw'));
+ assert.ok(scoreCard(id('Reinforcement of the Army'),c).evidence.some(e=>e.code==='balance-search'));
+ const plan=balancePlan(c,x=>scoreCard(x,c));assert.ok(plan.additions.some(a=>a.cardId===normal.cardId));
+ assert.ok(plan.swap);assert.ok(plan.swap.openingNoBodyAfter<plan.swap.openingNoBodyBefore);
+ assert.notEqual(plan.swap.review.name,'Red-Eyes Black Dragon');assert.notEqual(plan.swap.review.name,'Malevolent Nuzzler');
+});
+test('Yugi Muto defaults and Silent Resolve: preserve signed engine and encourage playable bodies without forced staples',async()=>{
+ const weak=['Buster Blader','Buster Blader','Swords of Revealing Light','Magician of Faith','Magician of Faith','Dark Magician','Summoned Skull','Gaia The Fierce Knight','Valkyrion the Magna Warrior','Card Destruction','Magic Formula','Soul Rope','Unity','Polymerization','Fusion Sage','The Eye of Truth','Magical Hats','Dedication through Light and Darkness','Dark Magic Curtain','Mystical Elf'];
+ const available=['Breaker the Magical Warrior','Alpha The Magnet Warrior','Beta The Magnet Warrior','Gamma the Magnet Warrior','Pot of Greed','Mirror Force','Dark Hole','Monster Reborn','Buster Blader'];
+ const c=context([...weak,...available],{character:'Yugi Muto',relics:['pendulum'],selected:weak.map((_,i)=>i)});
+ assert.ok(c.balance.bodyGap>0);assert.ok(scoreCard(id('Beta The Magnet Warrior'),c).evidence.some(e=>e.code==='balance-body'));
+ assert.equal(scoreCard(id('Dark Hole'),c).recommendation,'suggested');
+ assert.notEqual(scoreCard(id('Buster Blader'),c).recommendation,'suggested');
+ const lv=['Silent Swordsman LV3','Silent Swordsman LV5','Level Up!','Mystical Elf','Sangan','Breaker the Magical Warrior','Swords of Revealing Light','Fissure','Dark Hole','Monster Reborn','Pot of Greed','Silent Swordsman LV7','Witch of the Black Forest'];
+ const d=context(lv,{character:'Yugi Muto',variant:1,relics:['evolution_tablet'],selected:[...Array(11).keys()]});
+ assert.ok(d.balance.nominalAccess>=1);assert.ok(scoreCard(id('Silent Swordsman LV7'),d).evidence.some(e=>e.code==='deck-reference'));
+ assert.equal(scoreCard(id('Silent Swordsman LV3'),d).mark,0);
+});
+test('composition checks use copies, exclude Extra, obey marks and physical ownership; unknown and small fixtures abstain',async()=>{
+ const {balancePlan,balanceMinimum,openingMiss}=await import('../src/balance.js');
+ const pool=[...Array(3).fill('Red-Eyes Black Dragon'),...Array(3).fill('Axe Raider'),...Array(3).fill('Baby Dragon'),...Array(3).fill('Malevolent Nuzzler'),'Dark Hole','Pot of Greed','Thousand Dragon'];
+ const c=context(pool,{character:'Joey Wheeler',relics:['blade'],selected:[0,1,2,3,4,5,6,7,8,9,10,11,14],marks:{[id('Dark Hole')]:-1}});
+ assert.equal(c.balance.main,12);assert.equal(c.balance.monsters,9);assert.equal(c.balance.bodies,3);assert.equal(c.balance.planningMinimum,20);
+ const plan=balancePlan(c,x=>scoreCard(x,c));assert.ok(!plan.additions.some(a=>a.name==='Dark Hole'));assert.ok(!plan.additions.some(a=>a.name==='Axe Raider'));assert.equal(plan.swap,null);
+ assert.equal(balanceMinimum({round:3},{}),30);assert.equal(balanceMinimum({round:6},{}),40);assert.equal(balanceMinimum({round:3,deck_rules:{min:25}},{}),25);assert.equal(openingMiss(20,0),1);assert.ok(openingMiss(20,8)<openingMiss(20,4));
+ assert.equal(context(wasp).balance.active,false);
+});
+test('Joey and Yugi summon gates follow printed exact pieces; no unsupported LV or equip-driven boss',()=>{
+ const j=context(['Gearfried the Iron Knight','Malevolent Nuzzler','Gearfried the Iron Knight'],{character:'Joey Wheeler',variant:1,relics:['arcane_resonance']});
+ const r=scoreCard(id('Release Restraint'),j);assert.ok(r.warnings.some(w=>w.code==='combo-piece-missing'&&w.missing.includes('gearfried the swordmaster')));assert.notEqual(r.recommendation,'suggested');
+ const boss=scoreCard(id('Gearfried the Swordmaster'),j);assert.ok(boss.warnings.some(w=>w.code==='combo-piece-missing'&&w.missing.includes('release restraint')));assert.notEqual(boss.recommendation,'suggested');
+ const y=context(['Silent Swordsman LV3','Magician of Faith','Swords of Revealing Light'],{character:'Yugi Muto',variant:1,relics:['evolution_tablet']});
+ assert.ok(scoreCard(id('Level Up!'),y).warnings.some(w=>w.code==='lv-pair-missing'));assert.notEqual(scoreCard(id('Level Up!'),y).recommendation,'suggested');
+ const y2=context(['Silent Swordsman LV3','Silent Swordsman LV5','Magician of Faith'],{character:'Yugi Muto',variant:1,relics:['evolution_tablet']});
+ assert.ok(!scoreCard(id('Level Up!'),y2).warnings.some(w=>w.code==='lv-pair-missing'));
+ const r2=context(['Gearfried the Iron Knight','Gearfried the Swordmaster','Malevolent Nuzzler'],{character:'Joey Wheeler',variant:1,relics:['arcane_resonance']});
+ assert.ok(!scoreCard(id('Release Restraint'),r2).warnings.some(w=>w.code==='combo-piece-missing'));
+});
+
+test('live Synchro lines prioritize compatible non-Tuners, actual direct tutors and physical copies',async()=>{
+ const {liveBuildPlan}=await import('../src/build-plan.js');
+ const names=['Junk Synchron','Junk Synchron','Quillbolt Hedgehog','Quillbolt Hedgehog','Doppelwarrior','Tuning','Tuning','Junk Warrior','Road Warrior','Road Synchron','Effect Veiler','Turbo Booster','Forbidden Chalice','Graceful Revival','Blade Bounzer','Jet Synchron'];
+ const c=context(names,{character:'Yusei Fudo',selected:[0,1],relics:[]});const get=x=>scoreCard(x,c);
+ const q=get(id('Quillbolt Hedgehog')),d=get(id('Doppelwarrior')),t=get(id('Tuning'));
+ assert.equal(q.recommendation,'suggested');assert.ok(q.evidence.some(x=>x.code==='synchro-material-extender'));
+ assert.ok(d.evidence.some(x=>x.code==='synchro-revival-extender'));
+ assert.ok(t.evidence.some(x=>x.code==='balance-direct-access'));
+ assert.ok(get(id('Effect Veiler')).evidence.some(x=>x.code==='balance-interaction'));
+ const plan=liveBuildPlan(c,get);assert.equal(plan.mode,'synchro');assert.equal(plan.next.stage,'material');
+ assert.ok(plan.groups.find(g=>g.id==='material').items.some(r=>r.cardId===id('Quillbolt Hedgehog')));
+ assert.ok(plan.paths.some(p=>p.boss==='Junk Warrior'&&p.material==='Quillbolt Hedgehog'&&p.selected===1));
+ const selected=context(names,{character:'Yusei Fudo',selected:[0,1,2,3,5,6,7],relics:[]});
+ const after=liveBuildPlan(selected,x=>scoreCard(x,selected));
+ assert.ok(!after.groups.flatMap(g=>g.items).some(r=>r.cardId===id('Quillbolt Hedgehog')||r.cardId===id('Tuning')));
+ const marked=context(names,{character:'Yusei Fudo',selected:[0,1],marks:{[id('Quillbolt Hedgehog')]:-1},relics:[]});
+ assert.ok(!liveBuildPlan(marked,x=>scoreCard(x,marked)).groups.flatMap(g=>g.items).some(r=>r.cardId===id('Quillbolt Hedgehog')));
+ assert.equal(materialHint(byName('Road Warrior'),selected.deck,selected).code,'materials-missing');
+});
+
+test('one generic handtrap does not turn an unrelated deck into a Synchro strategy',()=>{
+ const c=context(['Effect Veiler','Dark Magician','Junk Warrior','Quillbolt Hedgehog'],{character:'Yugi Muto',selected:[0,1],relics:[]});
+ assert.equal(c.synchroPlan,null);assert.ok(!scoreCard(id('Quillbolt Hedgehog'),c).evidence.some(e=>e.code==='synchro-material-extender'));
+});
+
+test('guide order: all suggestions before conditional, with next pick first within its tier',async()=>{
+ const {compareGuide,compareBalance}=await import('../src/ui.js');
+ const row=(cardId,recommendation,score,balancePriority=0,mark=0)=>({cardId,recommendation,score,balancePriority,mark});
+ const next=row(1,'conditional',5),low=row(2,'suggested',10),strong=row(3,'suggested',30),conditional=row(4,'conditional',99),neutral=row(5,'none',100,20,1),excluded=row(6,'suggested',100,100,-1);
+ const context={getGuide:()=>({next:{cardId:1,stage:'material'},groups:[{id:'material',items:[{cardId:1},{cardId:4}]},{id:'access',items:[{cardId:2}]}]})};
+ assert.deepEqual([neutral,conditional,low,excluded,next,strong].sort((a,b)=>compareGuide(a,b,context)).map(r=>r.cardId),[3,2,1,4,5,6]);
+ assert.deepEqual([neutral,conditional,low,excluded,next,strong].sort(compareBalance).map(r=>r.cardId),[3,2,4,1,5,6]);
+});
+
+test('dynamic suggested quantities favor diverse responses, core duplicates and respect actual caps',async()=>{
+ const {liveBuildPlan}=await import('../src/build-plan.js');
+ const names=['Junk Synchron','Junk Synchron','Quillbolt Hedgehog','Quillbolt Hedgehog','Doppelwarrior','Tuning','Tuning','Junk Warrior','Effect Veiler','Effect Veiler','Forbidden Chalice','Mystical Space Typhoon','Torrential Tribute','Dust Tornado','Enemy Controller','Graceful Revival','Blade Bounzer','Jet Synchron'];
+ const pool=names.map(id),run={character:character('Yusei Fudo'),round:3,pool,selected:[0,1,2,4,8],artifacts:[],card_marks:{},deck_rules:{cards:{}}};
+ const c=buildContext(run,content),v=scoreCard(id('Effect Veiler'),c),t=scoreCard(id('Tuning'),c);
+ assert.equal(v.copyAdvice.target,1);assert.equal(v.copyAdvice.selected,1);assert.equal(v.copyAdvice.remaining,0);
+ assert.ok(v.warnings.some(w=>w.code==='copy-target-reached'));assert.notEqual(v.recommendation,'suggested');
+ assert.equal(t.copyAdvice.target,2);assert.equal(t.copyAdvice.selected,0);
+ assert.ok(!liveBuildPlan(c,x=>scoreCard(x,c)).groups.flatMap(g=>g.items).some(r=>r.cardId===id('Effect Veiler')));
+ const excess=buildContext({...run,selected:[...run.selected,9]},content);
+ assert.ok(liveBuildPlan(excess,x=>scoreCard(x,excess)).copyReview.some(r=>r.cardId===id('Effect Veiler')&&r.selected===2&&r.target===1));
+ const limited=buildContext({...run,deck_rules:{cards:{[id('Tuning')]:1,[id('Forbidden Chalice')]:0}}},content);
+ assert.equal(scoreCard(id('Tuning'),limited).copyAdvice.target,1);assert.equal(scoreCard(id('Forbidden Chalice'),limited).recommendation,'none');
+ const scarce=buildContext({...run,pool:[...pool.slice(0,10),id('Junk Servant'),id('Jet Synchron'),id('Drill Synchron')],selected:[0,1,2,4,8]},content);
+ assert.equal(scoreCard(id('Effect Veiler'),scarce).copyAdvice.target,2);
+});
+
+test('post-shop evolution compares whole-deck swaps and protects anchors and manual stars',async()=>{
+ const {deckEvolution}=await import('../src/evolution.js');
+ const names=['Junk Synchron','Junk Synchron','Tuning','Tuning','Quillbolt Hedgehog','Quillbolt Hedgehog','Doppelwarrior','Doppelwarrior','Jet Synchron','Unknown Synchron','Boost Warrior','Turbo Booster','Turbo Booster','Rush Warrior','Effect Veiler','Mystical Space Typhoon','Forbidden Chalice','Torrential Tribute','Dust Tornado','Enemy Controller','Armored Lizard','Uraby','Gusto Thunbolt','Salamangreat Gazelle','Cameraclops','Command Knight','Bright Star Dragon','Scrap Beast','Blade Bounzer','Hieratic Seal of the Sun Dragon Overlord','Junk Warrior','Stardust Dragon','Junk Servant','Graceful Revival','Effect Veiler','T.G. Striker'];
+ const pool=names.map(id),run={character:character('Yusei Fudo'),round:3,new_cards_from:32,pool,selected:Array.from({length:32},(_,i)=>i),artifacts:[],card_marks:{[id('Armored Lizard')]:1,[id('T.G. Striker')]:-1},deck_rules:{cards:{}}};
+ const c=buildContext(run,content),snapshot=JSON.stringify(run),start=Date.now();
+ const evolution=deckEvolution(c);
+ assert.equal(evolution.state,'review');assert.ok(evolution.proposals.length>=1);
+ assert.ok(evolution.checkedPairs<=86);assert.ok(Date.now()-start<6000);
+ assert.ok(evolution.proposals.some(p=>p.add?.newlyAcquired&&(p.add.name==='Junk Servant'||p.add.name==='Graceful Revival')));
+ for(const p of evolution.proposals){assert.equal(p.kind,'swap');assert.equal(p.remove.copies,1);assert.equal(p.add.copies,1);assert.notEqual(p.remove.name,'Junk Synchron');assert.notEqual(p.remove.name,'Armored Lizard');assert.notEqual(p.add.name,'T.G. Striker');assert.ok(p.reasons.length);assert.equal(p.evidenceKind,'static-hypothesis');}
+ assert.equal(JSON.stringify(run),snapshot);
+ const applied=evolution.proposals[0],out=pool.indexOf(applied.remove.cardId),incoming=pool.findIndex((v,i)=>v===applied.add.cardId&&!run.selected.includes(i));
+ assert.ok(incoming>=0);
+ const updated=buildContext({...run,selected:run.selected.filter(i=>i!==out).concat(incoming)},content);
+ assert.ok(!deckEvolution(updated).proposals.some(p=>p.remove.cardId===applied.remove.cardId&&p.add?.cardId===applied.add.cardId));
+ const under=buildContext({...run,selected:run.selected.slice(0,20)},content);assert.equal(deckEvolution(under).state,'building');
+});
+
+test('evolution trim only above minimum, preserves explicit copy caps and avoids no-op swaps',async()=>{
+ const {deckEvolution}=await import('../src/evolution.js');
+ const main=['Junk Synchron','Junk Synchron','Tuning','Tuning','Quillbolt Hedgehog','Quillbolt Hedgehog','Doppelwarrior','Jet Synchron','Unknown Synchron','Boost Warrior','Turbo Booster','Effect Veiler','Effect Veiler','Mystical Space Typhoon','Forbidden Chalice','Torrential Tribute','Dust Tornado','Enemy Controller','Armored Lizard','Uraby','Junk Warrior'];
+ const pool=[...main,'Graceful Revival','Junk Servant','Hieratic Seal of the Sun Dragon Overlord'].map(id);
+ const baseRun={character:character('Yusei Fudo'),round:0,pool,selected:Array.from({length:21},(_,i)=>i).concat(23),artifacts:[],card_marks:{},deck_rules:{cards:{[id('Graceful Revival')]:0,[id('Junk Servant')]:0}}};
+ const c=buildContext(baseRun,content);
+ const r=deckEvolution(c);assert.ok(r.proposals.some(p=>p.kind==='remove'&&p.remove.name==='Hieratic Seal of the Sun Dragon Overlord'));
+ assert.ok(r.proposals.every(p=>!p.add||!['Graceful Revival','Junk Servant'].includes(p.add.name)));
+ const full=buildContext({...baseRun,selected:baseRun.selected.filter(i=>i!==23)},content);
+ assert.ok(deckEvolution(full).proposals.every(p=>p.kind!=='remove'));
+ const noChanges=buildContext({...baseRun,pool:pool.slice(0,21),selected:Array.from({length:21},(_,i)=>i)},content);
+ assert.equal(deckEvolution(noChanges).state,'no-clear-upgrade');
+});
+
+test('evolution never removes a retained fusion’s required exact materials even outside its signature',async()=>{
+ const {deckEvolution}=await import('../src/evolution.js');
+ const names=['Blade Skater','Etoile Cyber','Polymerization','King of the Swamp','Axe Raider','Armored Lizard','Cameraclops','Command Knight','Bright Star Dragon','Blade Bounzer','Hieratic Seal of the Sun Dragon Overlord','Monster Reborn','Dust Tornado','Mystical Space Typhoon','Forbidden Chalice','Torrential Tribute','Enemy Controller','Effect Veiler','Uraby','Cyber Tutu','Cyber Blader','Raiders Knight','Graceful Revival','Harpie Harpist','Junk Servant'];
+ // Keep the known Fusion and its named materials, not a fictional Fusion-substitute route.
+ const pool=names.filter(n=>!['Raiders Knight'].includes(n)).map(id),run={character:character('Joey Wheeler'),round:0,pool,new_cards_from:21,selected:Array.from({length:21},(_,i)=>i),artifacts:[],card_marks:{},deck_rules:{cards:{}}};
+ const c=buildContext(run,content);assert.equal(materialHint(byName('Cyber Blader'),c.deck,c).code,'materials-proxy');
+ const p=deckEvolution(c);assert.ok(p.proposals.every(x=>!['Blade Skater','Etoile Cyber','Polymerization'].includes(x.remove.name)));
+});
+
+test('Rose Plant regression: typed access and recovery beat unrelated fillers on the visible 20-card pool',async()=>{
+ const {deckEvolution}=await import('../src/evolution.js');
+ const main=['Spore','Turbo Booster','Revival Rose','Twilight Rose Knight','Twilight Rose Knight','Rose Bell of Revelation','Debris Dragon','White Rose Dragon','Witch of the Black Rose','Dandylion','Rose Tentacles','Seed of Flame','Gigantic Cephalotus','Flying Kamakiri #1',"Harpie's Feather Duster",'Forbidden Chalice','Pursuit Chaser','Mother Grizzly','Dust Tornado','Drillago'];
+ const extra=['Black Rose Dragon','Crossrose Dragon','Queen of Thorns','Queen of Thorns','Colossal Fighter','Ally of Justice Catastor','Armory Arm','Brionac, Dragon of the Ice Barrier','Hi-Speedroid Puzzle','Clear Wing Fast Dragon','T.G. Hyper Librarian'];
+ const spare=['Unknown Synchron','Rose Girl','Rose Fairy','Speedroid Den-Den Daiko Duke','Dark Rose Fairy','Fallen Angel of Roses','Speedroid Maliciousmagnet','Medallion of the Ice Barrier','Thorn of Malice','Gryphon Wing','Speedroid Terrortop','Speedroid Taketomborg','Rose Tentacles','Crossrose Dragon','Cursed Fig','Wall of Ivy','Lonefire Blossom','Level Eater','Shock Surprise','Ancient Fairy Dragon','Gadget Hauler','Morphtronic Magnen','Giant Trunade','Castle Walls','Morphtronic Accelerator','Miracle Fertilizer','Doppelwarrior','Plant Food Chain','Morphtronic Datatron','Fragrance Storm','Morphtronic Cord','Black Garden','Cynet Recovery','Paralyzing Chain','Speed Recovery','Pollinosis','Tuningware'];
+ const selected=[...main,...extra],pool=[...selected,...spare].map(id),run={character:character('Akiza Izinski'),round:2,loop:0,pool,selected:selected.map((_,i)=>i),artifacts:[],card_marks:{},deck_rules:{min:20}};
+ const c=buildContext(run,content),lone=scoreCard(id('Lonefire Blossom'),c),fert=scoreCard(id('Miracle Fertilizer'),c),girl=scoreCard(id('Rose Girl'),c);
+ assert.equal(lone.recommendation,'suggested');assert.ok(lone.evidence.some(e=>e.code==='resource-deck-summon'&&e.selfCost&&e.cardIds.includes(id('Spore'))&&!e.cardIds.includes(id('Rose Tentacles'))));
+ assert.ok(girl.evidence.some(e=>e.code==='resource-material-trigger'));
+ assert.equal(fert.recommendation,'conditional');assert.ok(fert.evidence.some(e=>e.code==='resource-typed-recovery'&&e.normalRestriction));
+ const ev=deckEvolution(c);assert.ok(!ev.proposals.some(p=>p.remove.name==='White Rose Dragon'&&p.add?.name==='Plant Food Chain'));
+ assert.ok(ev.proposals.some(p=>p.add?.name==='Lonefire Blossom'));
+ // Recreate the reported reversal after the manually accepted suggestions.
+ const updates=run.selected.map(i=>pool[i]===id('Drillago')?pool.indexOf(id('Lonefire Blossom')):pool[i]===id('Pursuit Chaser')?pool.indexOf(id('Rose Girl')):pool[i]===id('Mother Grizzly')?pool.indexOf(id('Miracle Fertilizer')):i);
+ const after=buildContext({...run,selected:updates},content),plan=deckEvolution(after);
+ assert.ok(!plan.proposals.some(p=>p.remove.name==='White Rose Dragon'&&p.add?.name==='Plant Food Chain'));
+ assert.ok(!plan.proposals.some(p=>p.remove.name==='Miracle Fertilizer'&&p.add?.name==='Pursuit Chaser'));
+ assert.ok(after.balance.recovery>=1);
+});
+test('typed resource cards do not assume unavailable races or ignore printed summon exclusions',()=>{
+ const c=context(['Drillago','Pursuit Chaser','Queen of Thorns','Rose Tentacles'],{relics:[]});
+ assert.ok(!scoreCard(id('Lonefire Blossom'),c).evidence.some(e=>e.code==='resource-deck-summon'));
+ assert.ok(!scoreCard(id('Miracle Fertilizer'),c).evidence.some(e=>e.code==='resource-typed-recovery'));
+});
+
+test('typed resource gates generalize beyond plants and preserve conditional recovery',()=>{
+ const c=context(['Battlewasp - Sting the Poison','Battlewasp - Pin the Bullseye','Battlewasp - Twinbow the Attacker','Battlewasp - Arbalest the Rapidfire'],{relics:[]});
+ const custom={id:123123124,name:'Typed Test',desc:'Once per turn: You can Tribute 1 face-up Insect monster; Special Summon 1 Insect monster from your Deck.',race:'Insect',level:3,data:{type:33}};
+ c.index=new Map(c.index).set(custom.id,custom);
+ assert.ok(scoreCard(custom.id,c).evidence.some(e=>e.code==='resource-deck-summon'&&e.targetCount===4&&e.selfCost));
+ const rose=context(['Spore','Dandylion','White Rose Dragon','Seed of Flame','Gigantic Cephalotus'],{relics:[]});
+ assert.ok(scoreCard(id('White Rose Dragon'),rose).evidence.some(e=>e.code==='resource-tuner-extension'&&e.cardIds.includes(id('Spore'))));
+ assert.ok(scoreCard(id('Plant Food Chain'),rose).evidence.some(e=>e.code==='resource-typed-recovery'&&e.destructive&&e.points===2));
+});
+
+test('Rose 29/30 regression: bidirectional access, optional branch, anti-synergy and response quality',async()=>{
+ const {liveBuildPlan}=await import('../src/build-plan.js');
+ const {deckEvolution}=await import('../src/evolution.js');
+ const {balanceProfile}=await import('../src/balance.js');
+const main=['Lonefire Blossom','White Rose Dragon','Seed of Flame','Gigantic Cephalotus','Flying Kamakiri #1','Turbo Booster','Revival Rose','Pursuit Chaser','Twin-Headed Behemoth','Debris Dragon','Rose Girl','Witch of the Black Rose','Spore','Spore','Speed Recovery','Pollinosis','Dandylion',"Harpie's Feather Duster",'Gryphon Wing','Rose Tentacles','Rose Bell of Revelation','Miracle Fertilizer','Twilight Rose Knight','Twilight Rose Knight','Forbidden Chalice','Dust Tornado','Morphtronic Cord','Unknown Synchron','Speedroid Den-Den Daiko Duke'];
+const extra=['Black Rose Dragon','Crossrose Dragon','Hi-Speedroid Puzzle','Queen of Thorns','Queen of Thorns','Clear Wing Fast Dragon','Colossal Fighter','Ally of Justice Catastor','Armory Arm','Brionac, Dragon of the Ice Barrier','T.G. Hyper Librarian'];
+const spare=['Mother Grizzly','Banisher of the Light','Worm Drake','Rose Fairy','Kycoo the Ghost Destroyer','Drillago','Dark Rose Fairy','Fallen Angel of Roses','Morphtronic Accelerator','Medallion of the Ice Barrier','Morphtronic Magnen','Morphtronic Datatron','Thorn of Malice','Thorn of Malice','Speedroid Terrortop','Speedroid Taketomborg','Red Rose Dragon','Rose Tentacles','Crossrose Dragon','Rose Bell of Revelation','Twilight Rose Knight','Shock Surprise','Gadget Hauler','Tytannial, Princess of Camellias','Cursed Fig','Wall of Ivy','Plant Food Chain','Level Eater','Waboku','The Tricky','Spirit Reaper','Ancient Fairy Dragon','The Selection','Castle Gate','Silent Doom','Giant Trunade','Castle Walls','Doppelwarrior','Fragrance Storm','Red Dragon Archfiend','Black Garden','Cynet Recovery','Paralyzing Chain','Trap of Darkness','Tuningware','Effect Veiler','Speedroid Maliciousmagnet'];
+
+ const selected=[...main,...extra],pool=[...selected,...spare].map(id),run={character:character('Akiza Izinski'),round:4,loop:0,pool,selected:selected.map((_,i)=>i),artifacts:[],card_marks:{},deck_rules:{min:30}};
+ const ctx=buildContext(run,content),get=n=>scoreCard(id(n),ctx);
+ const tyt=get('Tytannial, Princess of Camellias'),red=get('Red Rose Dragon'),grizzly=get('Mother Grizzly'),banisher=get('Banisher of the Light'),veiler=get('Effect Veiler');
+ assert.equal(tyt.recommendation,'suggested');assert.ok(tyt.evidence.some(e=>e.code==='engine-reachable-payoff'&&e.cardIds.includes(id('Lonefire Blossom'))&&e.cardIds.includes(id('Rose Bell of Revelation'))));
+ assert.ok(red.evidence.some(e=>e.code==='engine-material-followup'&&e.cardIds.includes(id('White Rose Dragon'))&&e.synchroIds.includes(id('Black Rose Dragon'))));assert.ok(red.warnings.some(w=>w.code==='optional-target-missing'));assert.ok(!red.warnings.some(w=>w.code==='target-missing'));
+ assert.notEqual(grizzly.recommendation,'suggested');assert.ok(grizzly.warnings.some(w=>w.code==='engine-missing-recruit-target'));
+ assert.equal(banisher.recommendation,'none');assert.ok(banisher.warnings.some(w=>w.code==='engine-conflict-gy'&&w.cardIds.includes(id('Spore'))));
+ assert.equal(veiler.recommendation,'suggested');assert.equal(balanceProfile(byName('Morphtronic Cord'),ctx.deck).interaction,false);assert.equal(balanceProfile(byName('Gryphon Wing'),ctx.deck).interaction,false);
+ assert.equal(liveBuildPlan(ctx,id=>scoreCard(id,ctx)).next.name,'Tytannial, Princess of Camellias');
+ const full=buildContext({...run,selected:[...run.selected,pool.indexOf(id('Tytannial, Princess of Camellias'))]},content);
+ assert.ok(full.balance.directTutor>ctx.balance.directTutor);
+ const evolution=deckEvolution(full);
+ const linked=evolution.packages.find(p=>p.links.some(l=>l.from===id('Speedroid Terrortop')&&l.to===id('Speedroid Taketomborg')));
+ assert.ok(linked);assert.ok(linked.add.some(c=>c.name==='Speedroid Taketomborg'));assert.ok(linked.conditions.some(c=>c.cardId===id('Speedroid Taketomborg')&&c.code==='summon-lock'));
+ for(const packageRow of evolution.packages){assert.equal(packageRow.add.length,packageRow.remove.length);assert.ok(packageRow.add.length>=2&&packageRow.add.length<=3);assert.ok(packageRow.changes.some(c=>c.delta>0));assert.ok(!packageRow.remove.some(c=>c.name==='Lonefire Blossom'||c.name==='Tytannial, Princess of Camellias'));for(const c of packageRow.add)assert.ok(full.ownedCounts.get(c.cardId)>=(full.deckCounts.get(c.cardId)||0)+1);}
+ assert.ok(!evolution.proposals.some(p=>p.add?.name==='Banisher of the Light'));
+});
+test('effect graph cross-engine target gates: attribute, ATK, tuner and optional targets',async()=>{
+ const {effectEdges,effectTargets,engineRelations}=await import('../src/effect-graph.js');
+ const search=byName('Speedroid Terrortop'),target=byName('Speedroid Taketomborg'),wrong=byName('Rose Girl');
+ const edge=effectEdges(search).find(e=>e.kind==='search');assert.ok(edge.independent);assert.deepEqual(effectTargets(search,[target,wrong],edge).map(c=>c.name),['Speedroid Taketomborg']);
+ const recruiter=byName('Mother Grizzly'),water=byName('Deep Sea Diva'),notWater=byName('Lonefire Blossom');
+ const recruitEdge=effectEdges(recruiter).find(e=>e.kind==='summon');assert.ok(recruitEdge.battle);assert.deepEqual(effectTargets(recruiter,[water,notWater],recruitEdge).map(c=>c.name),['Deep Sea Diva']);
+ const red=byName('Red Rose Dragon');assert.ok(!engineRelations(red,[byName('White Rose Dragon'),byName('Spore')],{synchro:true}).evidence.some(e=>e.code==='engine-material-followup'));
+});
+
+test('weak fallback body is conditional, incompatible typed equip is rejected, and temporary control counts as response',async()=>{
+ const names=['Sanga of the Thunder','Kazejin','Suijin','Gate Guardian','Beta The Magnet Warrior','Book of Moon','Enemy Controller','Wall Shadow','Spirit Barrier','Granmarg the Rock Monarch','Trap Hole','Castle of Dark Illusions','Gazelle the King of Mythical Beasts','Tribe-Infecting Virus','Breaker the Magical Warrior','Valkyrion the Magna Warrior','Mother Grizzly','Shining Angel','Dragon Treasure','Change of Heart'];
+ const c=context(names,{character:'Paradox Brothers',relics:[],selected:Array.from({length:16},(_,i)=>i)});
+ const equip=scoreCard(id('Dragon Treasure'),c),recruit=scoreCard(id('Mother Grizzly'),c),control=scoreCard(id('Change of Heart'),c);
+ assert.equal(equip.recommendation,'none');assert.ok(equip.warnings.some(w=>w.code==='engine-missing-response-cost'));
+ assert.notEqual(recruit.recommendation,'suggested');assert.ok(recruit.warnings.some(w=>w.code==='engine-missing-recruit-target'));
+ assert.ok(control.roles.includes('interact')||control.evidence.some(e=>e.code==='balance-interaction')|| (await import('../src/balance.js')).balanceProfile(byName('Change of Heart'),c.deck).interaction);
+});
+
+test('distinct engine resources preserved: One for One paid access, Gokipole GY payoff and Hirume extender',async()=>{
+ const synch=context(['Junk Synchron','Jet Synchron','Unknown Synchron','Boost Warrior','Turbo Booster','One for One','Junk Warrior'],{character:'Yusei Fudo',relics:[]});
+ const one=scoreCard(id('One for One'),synch);assert.ok(one.evidence.some(e=>e.code==='engine-cost-access'&&e.cardIds.includes(id('Jet Synchron'))&&e.cardIds.includes(id('Unknown Synchron'))));
+ const insect=context(['Gokipole','Graceful Charity','Insect Knight','Giant Flea','Battlewasp - Sting the Poison','Battlewasp - Twinbow the Attacker'],{relics:[]});
+ const g=scoreCard(id('Gokipole'),insect);assert.ok(g.evidence.some(e=>e.code==='engine-gy-payoff'&&e.setupIds.includes(id('Graceful Charity'))&&e.cardIds.includes(id('Insect Knight'))));
+ const bujin=context(['Bujin Hirume','Bujin Yamato','Bujin Mikazuchi','Bujingi Crane'],{relics:[]});
+ assert.ok(scoreCard(id('Bujin Hirume'),bujin).evidence.some(e=>e.code==='engine-banish-extender'&&e.cardIds.includes(id('Bujin Yamato'))));
+});
