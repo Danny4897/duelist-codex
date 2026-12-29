@@ -1,0 +1,94 @@
+name: Validate and release Duelist Codex
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - game: '0.2.70'
+            aio: '3.0.39'
+            web_sha: b9b33d64ac93613a7d58ba7f966cc51142d1b739974ec8c6f078abf0d1f43490
+            aio_sha: 22cd2dff0baf7264fae0faff5464aaf10668ad83f52404f9f561e34a15c3afca
+          - game: '0.2.71'
+            aio: '3.1.0'
+            web_sha: cc121ece095e61a5530ce41ff722b85e219cd829f04dad3483e9c62cb2142671
+            aio_sha: 48f7a6df6da3d80c68a42e1073c78b4fd950d1650270ace806f8f67d459b961a
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch and verify official fixtures (never distributed)
+        env:
+          GAME: ${{ matrix.game }}
+          AIO: ${{ matrix.aio }}
+          WEB_SHA: ${{ matrix.web_sha }}
+          AIO_SHA: ${{ matrix.aio_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rogue-lab/game"
+          cd "$RUNNER_TEMP/rogue-lab"
+          curl --fail --location --proto '=https' "https://github.com/Thronior/ygo-rogue-duelist/releases/download/v$GAME/web-$GAME.zip" -o web.zip
+          curl --fail --location --proto '=https' "https://github.com/tKwNw/Rogue-Duelist-All-In-One/releases/download/v$AIO/Rogue_Duelist_All_In_One_$AIO.zip" -o aio.zip
+          printf '%s  web.zip\n%s  aio.zip\n' "$WEB_SHA" "$AIO_SHA" | sha256sum -c -
+          unzip -p web.zip content.json > game/content.json
+      - name: Validate code and entry points
+        run: |
+          npm ci --prefix testdeps --no-audit --no-fund
+          node build.mjs
+          export YGORD_FIXTURE_DIR="$RUNNER_TEMP/rogue-lab"
+          export YGORD_AIO_FIXTURE_ZIP="$RUNNER_TEMP/rogue-lab/aio.zip"
+          node --test test/*.test.mjs
+  package:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and package once
+        env:
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          node build.mjs
+          version=$(python -c 'import json; print(json.load(open("mod/mod.json"))["version"])')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          if [[ "$IS_PRIVATE" == false && "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            python package.py --update-url "$REPOSITORY_URL"
+          else
+            python package.py
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-installable
+          path: |
+            Duelist-Codex-*.zip
+            Duelist-Codex-*.zip.sha256
+  publish:
+    needs: package
+    if: github.ref_type == 'tag' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: codex-installable
+      - name: Publish one mod ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Duelist Codex $GITHUB_REF_NAME" --generate-notes Duelist-Codex-*.zip Duelist-Codex-*.zip.sha256

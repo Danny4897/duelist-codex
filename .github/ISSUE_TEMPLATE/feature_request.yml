@@ -1,0 +1,14 @@
+name: Feature request
+description: Help improve Duelist Codex
+body:
+  - type: textarea
+    attributes:
+      label: What problem should the feature solve?
+      description: Describe the situation without sharing personal game saves or logs.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Suggested behavior and benefit
+    validations:
+      required: true

@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "id": "duelist-codex",
+  "name": "Duelist Codex",
+  "version": "1.2.0",
+  "game": "0.2.70",
+  "description": "Read-only Codex card, deck, route and conditional relic graph advice; no automatic game actions.",
+  "separateSave": true,
+  "options": [
+    {
+      "id": "show_badges",
+      "label": "Show card advice badges",
+      "type": "bool",
+      "default": true,
+      "hint": "Display player stars and distinct Codex suggestions without modifying them."
+    },
+    {
+      "id": "pack_hints",
+      "label": "Show booster advice",
+      "type": "bool",
+      "default": true,
+      "hint": "Counts possible candidates, never claims opening odds."
+    },
+    {
+      "id": "route_advice",
+      "label": "Show route advisor",
+      "type": "bool",
+      "default": true,
+      "hint": "Compare only visible rewards and curses. No automatic route selection."
+    }
+  ],
+  "changelog": [
+    {
+      "version": "1.2.0",
+      "date": "2026-12-29",
+      "notes": [
+        "Experimental Relic Graph: 18 audited and definition-fingerprinted relic rules.",
+        "Conditional target/cost/lock evidence, direct stat predicates retained, unsupported text abstains.",
+        "Fused recipe components shown without inheriting component effects. Route ranking separates direct and conditional fit.",
+        "Unknown runtime version remains unknown; Fusion Spells with no selected Fusion Monster remain conditional."
+      ]
+    },
+    {
+      "version": "1.1.0",
+      "date": "2026-12-29",
+      "notes": [
+        "Opt-in native Codex ordering: favorites, suggestions, conditional, neutral and excluded.",
+        "New route advisor compares visible rewards, relic synergies and own-plan risks, with local evidence export.",
+        "No automatic purchases, deck edits or route selections."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-12-28",
+      "notes": [
+        "Show saved player stars and exclusions on shop singles.",
+        "Deck and relic-aware suggestions, native deck filter and sort, possible booster candidates and Forge surplus hints.",
+        "Local JSON evidence export for YGOCardChecker; no changes to purchases, decks, cards, relics, or CPU."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+/* Scoped to our elements: no override of vanilla or other mods' UI. */
+.dc-badges {display:flex;align-items:center;gap:3px;flex-wrap:wrap;pointer-events:none;}
+.dc-badge {display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:1px 5px;border:1px solid currentColor;border-radius:999px;font:700 12px/1 system-ui,sans-serif;box-shadow:0 1px 5px #000b;white-space:nowrap;}
+.dc-player {color:#ffd778;}
+.dc-avoid {color:#ff948b;}
+.dc-suggested {color:#7ee7d6;}
+.dc-conditional {color:#d0b6ff;}
+.dc-badge.dc-player {background:#332808ef;}
+.dc-badge.dc-avoid {background:#40191aef;}
+.dc-badge.dc-suggested {background:#124038ef;}
+.dc-badge.dc-conditional {background:#32204eef;}
+.dc-shop-card-badges {position:absolute;top:3px;right:3px;z-index:5;flex-direction:column;align-items:flex-end;}
+.dc-deck-badges {position:absolute;top:3px;right:3px;z-index:4;}
+.cardbtn:has(.misprint) .dc-deck-badges {top:30px;}
+.dc-pack-hint {position:absolute;top:24px;right:3px;z-index:4;border-radius:999px;border:1px solid #7ee7d6;color:#7ee7d6;background:#124038ef;font-size:10px;font-weight:700;padding:2px 6px;pointer-events:none;}
+.dc-panel {color:inherit;line-height:1.35;max-width:100%;overflow-wrap:anywhere;}
+.dc-subtitle {font-weight:700;color:var(--ui-accent,#bcdff6);margin:.35rem 0;}
+.dc-legend {display:flex;flex-wrap:wrap;gap:.3rem .6rem;font-weight:600;font-size:12px;padding:.3rem 0;}
+.dc-small {font-size:12px;opacity:.85;margin:.22rem 0;}
+.dc-list {list-style:none;padding:0;margin:.35rem 0;display:grid;gap:5px;max-height:42vh;overflow:auto;}
+.dc-card-row,.dc-pack-row {border:1px solid #78909c66;border-radius:7px;background:#10263380;padding:.42rem .55rem;}
+.dc-card-name {display:flex;gap:.45rem;align-items:center;justify-content:space-between;}
+.dc-card-name .dc-badges {flex-shrink:0;}
+.dc-card-name strong {font-size:13px;font-weight:700;}
+.dc-evidence>summary,.dc-fold>summary,.dc-deck-fold>summary {cursor:pointer;font-size:12px;font-weight:600;color:var(--ui-accent,#bcdff6);padding:.25rem 0;}
+.dc-fold {border-top:1px solid #78909c66;margin-top:.4rem;padding-top:.28rem;}
+.dc-reason-list {margin:.3rem 0;padding-left:1.2rem;font-size:12px;}
+.dc-warning {color:#f4c38d;}
+.dc-actions {display:flex;flex-wrap:wrap;gap:6px;margin:.45rem 0;}
+.dc-button {max-width:100%;font-size:12px;}
+.dc-json {width:100%;max-width:100%;font-family:monospace;font-size:11px;}
+.dc-shop-button {min-width:0;white-space:normal!important;}
+@media (max-width:650px){.dc-badge{min-width:16px;height:16px;font-size:10px;padding:1px 3px}.dc-shop-card-badges{top:2px;right:2px;gap:2px}.dc-legend{font-size:11px}.dc-pack-hint{top:20px;font-size:9px;padding:1px 4px;}}
+/* All-in-One 3.0.39 may show its existing material-bundle badge near 22% height.
+   Keep ours in the top row instead of covering that information. */
+.product-art:has(.rd-materials) .dc-shop-card-badges {flex-direction:row;align-items:center;gap:2px;}
+
+.dc-route-panel { color: inherit; margin: .25rem 0; border: 1px solid currentColor; border-radius: .55rem; padding: .5rem .65rem; font-size: .88rem; }
+.dc-route-panel summary { cursor:pointer; font-weight:600; }
+.dc-route-result { padding:.25rem 0; overflow-wrap:anywhere; }
+.dc-route-hint { margin:.25rem 0; font-size:.75rem; text-align:center; opacity:.87; }
+.dc-route-best { font-weight:700; color:#e7c879; opacity:1; }

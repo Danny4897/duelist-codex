@@ -1,0 +1,17 @@
+name: Bug report
+description: Report reproducible problems without personal files
+body:
+  - type: input
+    attributes:
+      label: Codex version and YGORD version
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Other mods and versions (if relevant)
+  - type: textarea
+    attributes:
+      label: Reproduction steps and expected / actual result
+      description: Do not include save files, replay logs, personal data or account information. Use anonymized card IDs and minimal steps.
+    validations:
+      required: true
