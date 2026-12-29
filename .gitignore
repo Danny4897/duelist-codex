@@ -1,0 +1,7 @@
+node_modules/
+*.zip
+*.sha256
+.env*
+*.log
+rogue-lab/
+.DS_Store
