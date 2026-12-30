@@ -1,0 +1,19 @@
+{
+  "ui": {
+    "Show card advice badges": "Mostra segnalini Codex",
+    "Display player stars and distinct Codex suggestions without modifying them.": "Visualizza stelle personali e suggerimenti Codex distinti, senza modificarli.",
+    "Show booster advice": "Consigli sulle buste",
+    "Counts possible candidates, never claims opening odds.": "Conta le carte candidate possibili, non promette probabilità di apertura.",
+    "Codex picks": "Consigli Codex",
+    "Codex priority": "Priorità Codex",
+    "Codex · Deck support": "Codex · Supporto mazzo",
+    "Show route advisor": "Mostra consigli percorso",
+    "Compare only visible rewards and curses. No automatic route selection.": "Confronta solo ricompense e maledizioni visibili. Nessuna scelta automatica.",
+    "Show shop relic advice": "Consigli sulle reliquie",
+    "Static fit for visible relic offers; costs and conditions remain explicit. No purchases.": "Compatibilità statica delle reliquie visibili, con costi e condizioni. Nessun acquisto.",
+    "Show Codex Lab shortcut in shop": "Mostra Codex Lab nello shop",
+    "Optional practice and local review. No live automatic play.": "Esercitazioni opzionali e analisi locale. Nessuna giocata automatica.",
+    "Show Coach during solo campaign duels": "Mostra Coach nei duelli della campagna in solitaria",
+    "Optional visible-state hints and local feedback; never plays or reads hidden cards.": "Suggerimenti sullo stato visibile e feedback locale; niente mosse automatiche o carte nascoste."
+  }
+}

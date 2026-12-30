@@ -1,0 +1,2 @@
+import {test} from 'node:test';import {execFileSync} from 'node:child_process';import fs from 'node:fs';import assert from 'node:assert/strict';
+test('Native draft public physical view and default native affinity integration',()=>{const result=execFileSync(process.execPath,['-e',fs.readFileSync('regression/native-draft-adapter.cjs','utf8'),'src/codex/common.js','src/codex/main.js','src/codex/deck-builder.js'],{encoding:'utf8'});assert.match(result,/PASS native physical snapshot/);assert.match(result,/PASS actual main bridge default native affinity/);});

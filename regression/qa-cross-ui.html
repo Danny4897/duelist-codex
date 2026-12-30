@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="it"><meta charset="utf-8"><title>Codex · Verifica componenti</title>
+<style>body{font:16px/1.5 system-ui;margin:2em;max-width:48rem}h1{font-size:1.4em}#result{color:#145335}#result[data-error]{color:#a32222}#inputs{border-top:1px solid #ccc;padding-top:1rem}li{margin:.25rem}</style>
+<h1>Verifica componenti del negozio e di Coach</h1>
+<p id="result">In esecuzione…</p><ol id="checks"></ol>
+<section id="panel"></section>
+<div id="inputs"><div id="shop"></div>
+<div class="duel"><aside class="inspection"><h3>Reinforcement of the Army</h3></aside>
+<div class="duel-main"><div class="lpbar"><div class="life"><strong>8000</strong></div><div class="life enemy"><strong>8000</strong></div><div class="turn"><b>2</b></div></div>
+<div class="field-character own fx-turn"></div><div class="mat"><div class="phases"><button class="active" data-phase="4" disabled>MP1</button></div></div>
+<div class="hand"></div></div></div><div class="action-pop"><button data-act="1">Attiva</button></div></div>
+<script type="module">
+const output=document.querySelector('#result'),checks=document.querySelector('#checks');
+let failed=0;
+function check(value,msg){
+ const li=document.createElement('li');
+ li.textContent=(value?'OK · ':'ERRORE · ')+msg;checks.append(li);
+ if(!value)failed++;
+}
+try{
+ const api=await import('./merged-api.mjs');
+ const data=await (await fetch('./content.json')).json();
+ data.version='0.2.72';
+ data.artifacts.opaque=['Opaca',20,'Unresolved scenario.'];
+ const cards=['Reinforcement of the Army','Celtic Guardian','Kuriboh'].map(n=>data.cards.find(c=>c.name===n));
+ const pool=cards.map(c=>c.id),ctx=api.buildContext({character:0,pool,selected:[0,1,2],artifacts:[]},data);
+ let clicks=0;
+ document.querySelector('#inputs').addEventListener('click',()=>clicks++);
+ const shop=document.querySelector('#shop');
+ const run={gold:25,shop:['sword','opaque','cursed_blood_crown','sword','sword','sword'].map((id,i)=>({kind:'artifact',id,price:i===5?50:20,sold:i===4}))};
+ run.shop.forEach((v,i)=>{
+  const tile=document.createElement('div');tile.className='shop-product';
+  tile.innerHTML='<div class="product-art" data-shop-item="'+i+'"><button class="relic-lock">Conserva</button><span class="price-coin"></span><button class="purchase-check" '+(i===3?'disabled':'')+'>Acquista</button></div>';
+  shop.append(tile);
+ });
+ const original=JSON.stringify(run);
+ const rows=api.decorateShopRelics(shop,run,ctx,{language:'it'});
+ const row=i=>rows.find(r=>r.shopIndex===i),badge=i=>shop.children[i].querySelector('[data-dc-relic-advice]');
+ check(row(0).points>0&&badge(0)?.title.includes('statica'),'Bonus statico con spiegazione');
+ check(!badge(1)&&row(1).assessment==='not-assessed','Effetto sconosciuto senza badge');
+ check(!badge(2)&&row(2).assessment==='partial-unscored','Effetto incompleto senza badge');
+ check(!badge(3)&&!badge(4),'Acquisto disabilitato o già venduto senza badge');
+ check(row(5).marketStatus==='cannot-afford'&&badge(5)?.title.includes('Non acquistabile ora'),'Fondi insufficienti distinti dal valore strategico');
+ api.appendShopRelicAdvice(document.querySelector('#panel'),[row(1),row(2)],{language:'it'});
+ check(!/utili/i.test(document.querySelector('#panel h3').textContent)&&document.querySelector('#panel').textContent.includes('da verificare'),'Sezione neutra per i casi incerti');
+ const hand=document.querySelector('.hand'),a=cards[0];
+ hand.innerHTML='<button data-hand="0" data-code="'+a.id+'" data-preview="'+a.id+'" data-frame="spell"><img alt="'+a.name+'"></button>';
+ const control=document.querySelector('[data-act]'),pop=document.querySelector('.action-pop');
+ const read=()=>api.coachConnectedHint(api.readLiveDuel(document.querySelector('.duel'),ctx,document),ctx,'it',null,null);
+ const h=read();
+ check(h.evidenceKind==='visible-ui-option'&&h.graphEvidenceKind==='static-hypothesis'&&h.graph?.targets.includes(cards[1].id),'Azione nativa distinta dal bersaglio ipotetico');
+ control.disabled=true;
+ check(read().kind==='check'&&!read().graph,'Azione disabilitata senza proposta');
+ control.disabled=false;control.setAttribute('aria-disabled','true');
+ check(read().kind==='check'&&!read().graph,'Azione non disponibile tramite ARIA');
+ control.removeAttribute('aria-disabled');pop.hidden=true;
+ check(!read().graph,'Menu nascosto senza proposta tipizzata');
+ pop.hidden=false;hand.firstChild.classList.add('selectable','target-picked');hand.firstChild.setAttribute('data-field-target','0');
+ check(read().kind==='check'&&!read().graph,'Selezione incompleta blocca la proposta');
+ check(!clicks&&original===JSON.stringify(run),'Nessun clic automatico o modifica allo shop');
+ output.textContent=(checks.children.length-failed)+' su '+checks.children.length+' controlli superati';
+ if(failed)output.setAttribute('data-error','');
+}catch(e){output.setAttribute('data-error','');output.textContent=String(e)}
+</script></html>

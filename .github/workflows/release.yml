@@ -20,14 +20,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - game: '0.2.70'
-            aio: '3.0.39'
-            web_sha: b9b33d64ac93613a7d58ba7f966cc51142d1b739974ec8c6f078abf0d1f43490
-            aio_sha: 22cd2dff0baf7264fae0faff5464aaf10668ad83f52404f9f561e34a15c3afca
-          - game: '0.2.71'
+          - game: '0.2.72'
             aio: '3.1.0'
-            web_sha: cc121ece095e61a5530ce41ff722b85e219cd829f04dad3483e9c62cb2142671
+            web_sha: b835dbe96bd856b03f325190a85d7457741f3c0c4787449a6931a2da8c04ffb9
             aio_sha: 48f7a6df6da3d80c68a42e1073c78b4fd950d1650270ace806f8f67d459b961a
+          - game: '0.2.72'
+            aio: '3.1.3'
+            web_sha: b835dbe96bd856b03f325190a85d7457741f3c0c4787449a6931a2da8c04ffb9
+            aio_sha: ad7372d11fdd5447b4d7de3d95d33c84c35a44f24b676d595519cf33f095e826
+          - game: '0.2.73'
+            aio: '3.1.3'
+            web_sha: b52157a42cdb02c55e76a50e4abfa5cfd461c6ee133a008749fcfc4b64670be5
+            aio_sha: ad7372d11fdd5447b4d7de3d95d33c84c35a44f24b676d595519cf33f095e826
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,7 +57,25 @@ jobs:
           node build.mjs
           export YGORD_FIXTURE_DIR="$RUNNER_TEMP/rogue-lab"
           export YGORD_AIO_FIXTURE_ZIP="$RUNNER_TEMP/rogue-lab/aio.zip"
-          node --test test/*.test.mjs
+          node regression/prepare.mjs
+          node --test regression/*.test.mjs
+          node tools/codex-replay-intake-test.cjs
+          node --test tools/replay-verifier/native-message-evidence.test.mjs
+      - name: Validate Chromium mobile and desktop viewport fixture
+        if: matrix.aio == '3.1.3'
+        run: |
+          testdeps/node_modules/.bin/playwright install --with-deps chromium
+          export YGORD_FIXTURE_DIR="$RUNNER_TEMP/rogue-lab"
+          export YGORD_AIO_FIXTURE_ZIP="$RUNNER_TEMP/rogue-lab/aio.zip"
+          export YGORD_WEB_FIXTURE_ZIP="$RUNNER_TEMP/rogue-lab/web.zip"
+          node regression/ui-viewport.mjs
+          node regression/ui-surfaces.mjs
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.aio == '3.1.3'
+        with:
+          name: codex-viewport-checks-${{ matrix.game }}-${{ matrix.aio }}
+          path: dist/ui-checks/
+          if-no-files-found: ignore
   package:
     needs: validate
     runs-on: ubuntu-latest

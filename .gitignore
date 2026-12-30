@@ -5,3 +5,10 @@ node_modules/
 *.log
 rogue-lab/
 .DS_Store
+
+/dist/
+/regression/merged-api.mjs
+*.orig
+*.rej
+*.ygoreplay
+*.json.gz

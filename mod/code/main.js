@@ -1,4 +1,264 @@
-// Generated from src. Do not edit by hand. No third-party dependencies.
+// Duelist-Codex 1.4.0 | Built with build.cjs
+/* Conservative, identity-independent compiled relic semantics. Full printed
+ * clauses only; unparsed clauses are not silently treated as benefits.
+ * No claim of live legal activation, opening consistency or win probability. */
+const rsNorm=x=>String(x??'').normalize('NFKC').replace(/[“”]/g,'"').replace(/[’‘]/g,"'").toLowerCase().replace(/\s+/g,' ').trim();
+const rsType=c=>Number(c?.data?.type??c?.type)||0;
+const rsExtra=c=>!!(rsType(c)&(64|8192|8388608|67108864));
+const rsMonster=c=>!!(rsType(c)&1);
+const rsMain=c=>rsMonster(c)&&!rsExtra(c);
+const rsLevel=c=>rsMonster(c)&&!(rsType(c)&(8388608|67108864))?Number(c?.level??c?.data?.level)||0:0;
+const rsAttr=c=>rsNorm(c?.attribute),rsRace=c=>rsNorm(c?.race).replace(/-type$/,'');
+const rsATK=c=>Number(c?.atk??c?.data?.attack);
+const RS_ATTR=['light','dark','earth','wind','fire','water','divine'];
+const RS_RACE=['aqua','beast-warrior','beast','creator-god','cyberse','dinosaur','divine-beast','dragon','fairy','fiend','fish','insect','machine','plant','psychic','pyro','reptile','rock','sea serpent','spellcaster','thunder','warrior','winged beast','wyrm','zombie','illusion'];
+const RS_KIND={fusion:64,ritual:128,synchro:8192,xyz:8388608,link:67108864,tuner:4096,normal:16,pendulum:16777216,flip:2097152};
+// Canonical set codes confirmed in native cards; catalogue data takes precedence.
+const RS_FAMILIES={photon:85,galaxy:123,bonding:256,synchron:23,junk:67};
+function rsFamily(c,name,ctx){
+  name=rsNorm(name);const cardName=rsNorm(c?.name);if(cardName===name)return true;
+  if(Array.isArray(c?.archetypes)&&c.archetypes.some(x=>rsNorm(typeof x==='string'?x:x?.name)===name))return true;
+  const row=(ctx.routeCatalog?.archetypes||[]).find(x=>rsNorm(x?.name)===name),code=Number(row?.setcode??RS_FAMILIES[name]);
+  if(Number.isInteger(code)&&code>0)return (Array.isArray(c?.data?.setcodes)?c.data.setcodes:[]).some(s=>(Number(s)&0xfff)===(code&0xfff)&&((Number(s)>>12)&(code>>12))===(code>>12));
+  // Unknown family membership is not guessed from a name substring.
+  return false;
+}
+function rsSelector(raw,defaultKind='monster'){
+  let s=rsNorm(raw).replace(/^(?:face-up |face-down )/,'');const tests=[],tokens=[];
+  // Quoted exact names or catalogue archetype labels, optionally OR-linked.
+  const family=/^((?:"[^"]+"(?: or )?)+)\s*/.exec(s);
+  if(family){const names=[...family[1].matchAll(/"([^"]+)"/g)].map(x=>x[1]);tests.push((c,ctx)=>names.some(n=>rsFamily(c,n,ctx)));tokens.push({family:names});s=s.slice(family[0].length);}
+  const level=/^level (\d+)(?: or (lower|higher)|( or )(\d+))?\s*/.exec(s);
+  if(level){const n=Number(level[1]),m=Number(level[4]);tests.push(c=>rsLevel(c)>0&&(level[2]==='lower'?rsLevel(c)<=n:level[2]==='higher'?rsLevel(c)>=n:level[3]?[n,m].includes(rsLevel(c)):rsLevel(c)===n));tokens.push({level:n,relation:level[2]|| (level[3]?'or':'equal'),other:m||null});s=s.slice(level[0].length);}
+  const familyAfterLevel=/^((?:"[^"]+"(?: or )?)+)\s*/.exec(s);
+  if(familyAfterLevel){const names=[...familyAfterLevel[1].matchAll(/"([^"]+)"/g)].map(x=>x[1]);tests.push((c,ctx)=>names.some(n=>rsFamily(c,n,ctx)));tokens.push({family:names});s=s.slice(familyAfterLevel[0].length);}
+  const typ=/^(fusion|ritual|synchro|xyz|link|tuner|non-tuner|normal|pendulum|flip)\b\s*/.exec(s);
+  if(typ){tests.push(c=>typ[1]==='non-tuner'?rsMain(c)&&!(rsType(c)&4096):rsMonster(c)&&!!(rsType(c)&RS_KIND[typ[1]]));tokens.push({type:typ[1]});s=s.slice(typ[0].length);}
+  const attr=new RegExp('^('+RS_ATTR.join('|')+')(?: or ('+RS_ATTR.join('|')+'))?\\b\\s*').exec(s);
+  if(attr){tests.push(c=>[attr[1],attr[2]].includes(rsAttr(c)));tokens.push({attribute:[attr[1],attr[2]].filter(Boolean)});s=s.slice(attr[0].length);}
+  const typ2=/^(fusion|ritual|synchro|xyz|link|tuner|non-tuner|normal|pendulum|flip)\b\s*/.exec(s);
+  if(typ2){tests.push(c=>typ2[1]==='non-tuner'?rsMain(c)&&!(rsType(c)&4096):rsMonster(c)&&!!(rsType(c)&RS_KIND[typ2[1]]));tokens.push({type:typ2[1]});s=s.slice(typ2[0].length);}
+  const race=new RegExp('^('+RS_RACE.sort((a,b)=>b.length-a.length).join('|')+')(?:-type)?\\b\\s*').exec(s);
+  if(race){tests.push(c=>rsRace(c)===race[1]);tokens.push({race:race[1]});s=s.slice(race[0].length);}
+  const kind=/^(monsters?|cards?|spell\/traps?|spells?|traps?)(?: with (\d+) or (less|more) (?:original )?atk| with (\d+) to (\d+) original atk)?$/.exec(s||defaultKind);
+  if(!kind)return null;
+  if(kind[1].startsWith('monster'))tests.push(rsMonster);
+  else if(kind[1].startsWith('spell/trap'))tests.push(c=>!!(rsType(c)&6));
+  else if(kind[1].startsWith('spell'))tests.push(c=>!!(rsType(c)&2));
+  else if(kind[1].startsWith('trap'))tests.push(c=>!!(rsType(c)&4));
+  else tests.push(c=>!!(rsType(c)&7));
+  if(kind[2])tests.push(c=>Number.isFinite(rsATK(c))&&rsATK(c)>=0&&(kind[3]==='less'?rsATK(c)<=Number(kind[2]):rsATK(c)>=Number(kind[2])));
+  if(kind[4])tests.push(c=>Number.isFinite(rsATK(c))&&rsATK(c)>=Number(kind[4])&&rsATK(c)<=Number(kind[5]));
+  return {text:rsNorm(raw),tokens,accept:(c,ctx)=>tests.every(f=>f(c,ctx))};
+}
+const rsLimit=s=>s==='duel'?'once-duel':'once-turn';
+function compileRelicSemantic(description){
+  const t=rsNorm(description);let m,a,b;
+  // Fully parsed multi-branch templates come first. No wildcard suffixes.
+  if((m=/^once per (turn|duel), if a banished(?: (light|dark|earth|wind|fire|water))? monster returns face-up to your field: you can choose 1 ((?:"[^"]+"(?: or )?)+ card) in your gy\. attach it to 1 face-up (.+?) xyz monster you control as material, or, if you control no face-up \4 xyz monsters, place it on top of your deck instead\.$/.exec(t))&&(a=rsSelector(m[3],'card'))&&(b=rsSelector(m[4]+' xyz monster')))return {mechanic:'banish-return-recycle-or-overlay',limit:rsLimit(m[1]),attribute:m[2]||null,target:a,xyz:b,conditions:['banished-own-monster-returns-faceup','distinct-selected-gy-card'],payoff:['attach-to-reachable-xyz-or-topdeck'],costs:[],locks:[]};
+  if((m=/^once per (turn|duel), if a banished monster returns face-up to your field: you can special summon 1 monster with the same level from your hand in face-up defense position\. if either monster is a ((?:"[^"]+"(?: or )?)+ monster), you can then xyz summon 1 (.+?) monster using only those 2 monsters\. xyz monsters you control gain (\d+) atk\/def\. once per turn, if you xyz summon: draw 1 card\.$/.exec(t))&&(a=rsSelector(m[2]))&&(b=rsSelector(m[3]+' xyz monster')))return {mechanic:'banish-return-same-level-xyz-draw',limit:rsLimit(m[1]),family:a,xyz:b,stat:Number(m[4]),conditions:['banished-own-monster-returns-faceup','distinct-same-level-monster-in-hand','legal-two-material-xyz'],payoff:['special-summon','light-xyz','xyz-atk-def','draw-after-xyz'],costs:[],locks:['defense-position','same-level','two-specific-materials']};
+  if((m=/^once per (turn|duel), (?:when|if) (?:a|an) (.+?) monster is sent from a monster zone to your gy: you can place 1 (.+?) monster from your gy on the bottom of your deck, then add 1 other card from your gy to your hand that is a ((?:"[^"]+"(?: spell\/trap)?(?:, | or )?)+) or a (.+?) monster tributed for one of those cards\.$/.exec(t))&&(a=rsSelector(m[2]+' monster'))&&(b=rsSelector(m[3]+' monster'))){const names=[...m[4].matchAll(/"([^"]+)"(?: (spell\/trap))?/g)].map(x=>({name:x[1],kind:x[2]||null}));return {mechanic:'field-to-gy-typed-cost-named-recover',limit:rsLimit(m[1]),trigger:a,cost:b,names,extraTributedRace:m[5],conditions:['typed-monster-field-to-gy','two-distinct-gy-resources','named-target-or-actually-tributed-monster'],payoff:['recover-other-card-from-gy'],costs:['place-typed-monster-on-deck-bottom'],locks:[]};}
+  // Xyz material replenishment after a qualifying summon. Qualifiers parsed structurally.
+  if((m=/^once per (turn|duel), (?:when|if) you (xyz|synchro|fusion|link) summon (?:a|an) (.+?),?[:]? you can attach (?:a|an|1) (.+?) from your gy to it as material\.$/.exec(t))&&m[2]==='xyz'&&(a=rsSelector(m[3].replace(/ monster$/,'')+' xyz monster'))&&(b=rsSelector(m[4])))return {mechanic:'xyz-replenish-from-gy',limit:rsLimit(m[1]),xyz:a,target:b,conditions:['reachable-selected-xyz','eligible-physical-monster-in-gy-before-summon'],payoff:['attach-material-from-gy'],costs:[],locks:[]};
+  // Targeted protection: Level never means Rank or Link Rating. Cost and
+  // timing must be completely parsed to avoid pretending expensive negations are free.
+  if((m=/^once per (turn|duel), when your opponent activates a card or effect that targets (?:a|an|1|1 or more) (.+?) you control: (?:you can )?negate that effect, and if you do, destroy that card\.$/.exec(t))&&(a=rsSelector(m[2])))return {mechanic:'targeted-negation-protection',limit:rsLimit(m[1]),target:a,conditions:['qualifying-faceup-own-monster','opponent-targeting-effect'],payoff:['negate-targeting-effect','destroy-source'],costs:[],locks:[]};
+  // Typed Normal/Special-Summon trigger with a Spell/Trap that explicitly mentions a family.
+  if((m=/^once per (turn|duel), (?:if|when) you (normal or special|normal|special) summon (?:a|an) (.+?) face-up: you can add 1 spell\/trap that mentions ((?:"[^"]+"(?: or )?)+) in its effect text from your deck to your hand\.$/.exec(t))&&(a=rsSelector(m[3]))){const mentions=[...m[4].matchAll(/"([^"]+)"/g)].map(x=>x[1]);return {mechanic:'summon-trigger-mentioned-support-search',limit:rsLimit(m[1]),summon:m[2],trigger:a,mentions,conditions:['qualified-summon','separate-selected-spell-trap-mentioned-target-in-deck'],payoff:['search-support-to-hand'],costs:[],locks:[]};}
+  if((m=/^once per (turn|duel), (?:if|when) you (normal or special|normal|special) summon (?:a|an) (.+?): (?:you can )?add 1 (.+?) from your deck to your hand\.$/.exec(t))&&(a=rsSelector(m[3]))&&(b=rsSelector(m[4])))return {mechanic:'summon-trigger-search',limit:rsLimit(m[1]),summon:m[2],trigger:a,target:b,conditions:['qualified-summon','distinct-selected-deck-target'],payoff:['search-to-hand'],costs:[],locks:[]};
+  // Destruction replacement: exact source and target; no assumption that a
+  // target may ignore special summoning conditions.
+  if((m=/^once per (turn|duel), (?:if|when) (?:a|an) (.+?) you control is destroyed(?: and sent to (?:your|the) gy)?[:,] (?:you can )?special summon 1 (.+?) from your (hand|deck)(?: in (face-up )?defense position)?\.$/.exec(t))&&(a=rsSelector(m[2]))&&(b=rsSelector(m[3])))return {mechanic:'destroyed-body-replacement',limit:rsLimit(m[1]),trigger:a,target:b,zone:m[4],conditions:['qualifying-own-body-destroyed','distinct-selected-special-summon-target-'+m[4]],payoff:['special-summon-replacement'],costs:[],locks:[...(m[0].includes('defense position')?['defense-position']:[])]};
+  if((m=/^once per (turn|duel), (?:if|when) (?:a|an) (.+?) you control is destroyed and sent to your gy: you can add 1 (.+?) from your deck to your hand\.$/.exec(t))&&(a=rsSelector(m[2]))&&(b=rsSelector(m[3])))return {mechanic:'destroyed-body-search',limit:rsLimit(m[1]),trigger:a,target:b,conditions:['qualifying-own-body-destroyed-and-gy','distinct-selected-deck-target'],payoff:['search-after-destruction'],costs:[],locks:[]};
+  if((m=/^once per (turn|duel), if (?:a|an) (.+?) you control would be destroyed by battle, it is not destroyed\.$/.exec(t))&&(a=rsSelector(m[2])))return {mechanic:'battle-protection',limit:rsLimit(m[1]),target:a,conditions:['qualifying-own-body','battle-destruction'],payoff:['prevent-battle-destruction'],costs:[],locks:[]};
+  if((m=/^at the start of the duel, add 1 random (.+?) from your deck to your hand\.$/.exec(t))&&(a=rsSelector(m[1])))return {mechanic:'opening-random-search',limit:'once-duel',target:a,conditions:['eligible-selected-card-in-deck'],payoff:['opening-search'],costs:[],locks:['random-target']};
+  if((m=/^(.*?)monsters you control gain (\d+) (atk\/def|atk|def)\.$/.exec(t))&&(a=rsSelector((m[1]+'monsters').trim())))return {mechanic:'passive-typed-stat',limit:'passive',target:a,value:Number(m[2]),stat:m[3],conditions:['qualifying-own-monsters'],payoff:['stat-buff'],costs:[],locks:[]};
+  if((m=/^your opening hand contains (\d+) additional cards?\.$/.exec(t)))return {mechanic:'generic-opening-resource',limit:'once-duel',amount:Number(m[1]),conditions:[],payoff:['opening-hand-increase'],costs:[],locks:[]};
+  if((m=/^earn (\d+) additional coins after each victory\.$/.exec(t)))return {mechanic:'generic-economy',limit:'after-victory',amount:Number(m[1]),conditions:['win-duel'],payoff:['additional-coins'],costs:[],locks:[]};
+  // Run-resource effects are not strategic deck synergy. Preserve their own
+  // timing, costs and caps, and report a conservative generic value separately.
+  if((m=/^after each victory, gain (\d+) lp(?: before entering the shop)?, up to your current healing limit\.$/.exec(t)))return {mechanic:'generic-victory-healing',limit:'after-victory',amount:Number(m[1]),conditions:['win-duel','healing-limit'],payoff:['healing'],costs:[],locks:[]};
+  if((m=/^shop prices are reduced by (\d+)%\.$/.exec(t)))return {mechanic:'generic-shop-discount',limit:'shop',amount:Number(m[1]),conditions:['shop-purchase'],payoff:['discount'],costs:[],locks:[]};
+  if((m=/^shops offer (\d+) additional relics?\.$/.exec(t)))return {mechanic:'generic-shop-choice',limit:'shop',amount:Number(m[1]),conditions:['shop-visit'],payoff:['additional-relic-choice'],costs:[],locks:[]};
+  if((m=/^after buying a booster pack, receive a refund of (\d+) coins \(up to the price paid minus 1\)\.$/.exec(t)))return {mechanic:'generic-pack-refund',limit:'after-pack-purchase',amount:Number(m[1]),conditions:['booster-purchase'],payoff:['refund'],costs:[],locks:['price-minus-one-cap']};
+  if((m=/^once per (turn|duel), at the start of your (standby|end) phase: (gain|inflict) (\d+) (lp|damage to your opponent)\.$/.exec(t)))return {mechanic:'generic-phase-resource',limit:rsLimit(m[1]),phase:m[2],amount:Number(m[4]),conditions:['reach-own-'+m[2]+'-phase'],payoff:[m[3]==='gain'?'healing':'effect-damage'],costs:[],locks:[]};
+  if((m=/^once per duel, the first time your opponent activates a spell, trap, or monster effect that can be negated: negate that activation\.$/.exec(t)))return {mechanic:'generic-automatic-negation',limit:'once-duel',conditions:['opponent-activates-negatable-effect'],payoff:['negate-activation'],costs:[],locks:['first-qualifying-effect-mandatory']};
+  if((m=/^each time you would take effect damage, reduce that damage by (\d+) \(min\. 0\)\.$/.exec(t)))return {mechanic:'generic-effect-damage-protection',limit:'per-damage-event',amount:Number(m[1]),conditions:['incoming-effect-damage'],payoff:['reduce-effect-damage'],costs:[],locks:['floor-zero']};
+  if((m=/^each time you (fusion|ritual|synchro|xyz|link) summon, draw (\d+) cards?\.$/.exec(t)))return {mechanic:'summon-method-draw',limit:'per-qualifying-summon',method:m[1],amount:Number(m[2]),conditions:['reachable-selected-summon-method'],payoff:['draw'],costs:[],locks:[]};
+  if((m=/^earn (\d+) coins each time you (fusion|ritual|synchro|xyz|link) summon\. coins are collected after the duel\.$/.exec(t)))return {mechanic:'summon-method-economy',limit:'per-qualifying-summon',method:m[2],amount:Number(m[1]),conditions:['reachable-selected-summon-method','duel-completes'],payoff:['coins'],costs:[],locks:[]};
+  if((m=/^once per (turn|duel), if you (normal summon|special summon|summon) (?:a|an) (.+?), you can add 1 (.+?) with a different original name from the summoned monster from your gy to your hand\.$/.exec(t))&&(a=rsSelector(m[3]))&&(b=rsSelector(m[4])))return {mechanic:'summon-trigger-recover',limit:rsLimit(m[1]),summon:m[2],trigger:a,target:b,distinctName:true,conditions:['qualifying-summon','distinct-original-name-in-gy'],payoff:['recover-to-hand'],costs:[],locks:[]};
+  if((m=/^once per (turn|duel), during your main phase: you can choose 1 (.+?) in your gy and send 1 (.+?) from your hand to the gy; special summon the chosen monster in face-up defense position, but negate its effects unless its original def is (\d+)\.$/.exec(t))&&(a=rsSelector(m[2]))&&(b=rsSelector(m[3])))return {mechanic:'typed-hand-cost-gy-revive',limit:rsLimit(m[1]),target:a,cost:b,def:Number(m[4]),conditions:['selected-gy-summonable-target','distinct-typed-hand-cost'],payoff:['revive-in-defense'],costs:['send-typed-hand-monster-to-gy'],locks:['effects-negated-unless-original-def-'+m[4]]};
+  if((m=/^once per (turn|duel), if a (.+?) is sent to your gy as synchro material, you can place it on the bottom of the deck, and if you do, add 1 (.+?) with a different original name from your gy to your hand\.$/.exec(t))&&(a=rsSelector(m[2]))&&(b=rsSelector(m[3])))return {mechanic:'synchro-material-recover',limit:rsLimit(m[1]),trigger:a,target:b,conditions:['qualifying-selected-synchro-material','different-original-name-in-gy'],payoff:['recover-one-gy-card'],costs:['return-used-material-to-bottom-deck'],locks:[]};
+  if((m=/^once per (turn|duel), if you (fusion|ritual|synchro|xyz|link) summon: draw (\d+) cards?\.$/.exec(t)))return {mechanic:'summon-method-draw',limit:rsLimit(m[1]),method:m[2],amount:Number(m[3]),conditions:['reachable-selected-summon-method'],payoff:['draw'],costs:[],locks:[]};
+  return null;
+}
+/* Self-contained, independent sentences only. A complete relic with any
+ * global drawback/negation/restriction is not promoted by a partial benefit. */
+function compileRelicPartial(description){
+ const d=rsNorm(description);if(!d||compileRelicSemantic(d))return null;
+ const clauses=d.split(/(?<=\.)\s+(?=(?:at the start|once per|[\w"-]+(?: [\w"-]+){0,7} monsters you control gain)\b)/);
+ if(clauses.length<2)return null;
+ const allowed=new Set(['passive-typed-stat','opening-random-search','summon-method-draw']);
+ const recognized=clauses.map(compileRelicSemantic).filter(r=>r&&allowed.has(r.mechanic));if(!recognized.length)return null;
+ const rest=clauses.filter(c=>!recognized.some(r=>compileRelicSemantic(c)?.mechanic===r.mechanic));
+ if(rest.some(c=>!/^once per (?:turn|duel),.*?\byou can\b/.test(c)||/\b(?:cannot|instead|skip|lose|pay|banish|half|halved|negate|negated|only|except|unless|consume|consumed|decrease)\b/.test(c)))return {rules:recognized,scoreAllowed:false};
+ return {rules:recognized,scoreAllowed:true};
+}
+function rsCanSpecial(c){return rsMain(c)&&!(rsType(c)&128)&&!/(?:cannot be special summoned|must (?:first )?be special summoned|must (?:first )?be ritual summoned)/.test(rsNorm(c.desc));}
+function rsOwnFaceup(c,deck,ctx,helpers){
+  if(!rsMonster(c))return false;if(rsExtra(c)){const route=helpers.extraRoute(c,deck);return route?.code==='materials-proxy'&&route.route!=='same-level-copies';}
+  const d=rsNorm(c.desc),same=deck.filter(x=>x!==c&&rsMain(x));
+  if(rsType(c)&128)return helpers.extraRoute(c,deck)?.code==='materials-proxy';
+  if(rsLevel(c)>0&&rsLevel(c)<=4&&!/(?:cannot be normal summoned|must (?:first )?be special summoned|cannot be summoned unless)/.test(d))return true;
+  if(/must (?:first )?be special summoned \(from your hand\) while you control no monsters/.test(d))return true;
+  const family=/if (?:an?|1) "([^"]+)" monster is on the field, you can special summon this card \(from your hand\)/.exec(d);
+  if(family&&same.some(x=>rsFamily(x,family[1],ctx)))return true;
+  // Explicit summon from another selected effect; don't use arbitrary mention.
+  const exact=deck.some(x=>x!==c&&new RegExp('special summon (?:1 |up to [123] )?["“]'+rsNorm(c.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'["”] from your (?:hand|deck)').test(rsNorm(x.desc))&&(!rsExtra(x)||helpers.extraRoute(x,deck)?.code==='materials-proxy'));
+  if(exact)return true;
+  if(rsLevel(c)>=5&&!/(?:cannot be normal summoned|must (?:first )?be special summoned)/.test(d)&&same.filter(x=>rsLevel(x)>0&&rsLevel(x)<=4&&!/cannot be normal summoned/.test(rsNorm(x.desc))).length>=(rsLevel(c)>=7?2:1))return true;
+  return false;
+}
+/* Typed two-body Xyz fallback for printed qualified recipes not understood by
+ * the prior generic parser. Same-level copies alone are not a placement plan. */
+function rsXyzSpec(boss){const line=rsNorm(String(boss?.desc||'').split(/\r?\n/,1)[0]),m=/^([2-5])(?:\+)? level (\d+) ((?:.+ )?monsters?)$/.exec(line);if(!m)return null;const selector=rsSelector('level '+m[2]+' '+m[3]);return selector?{need:Number(m[1]),level:Number(m[2]),selector}:null;}
+function rsXyzPairAccepted(boss,a,b,ctx){const spec=rsXyzSpec(boss);return Boolean(spec?.need===2&&spec.selector.accept(a,ctx)&&spec.selector.accept(b,ctx)&&rsMain(a)&&rsMain(b)&&![a,b].some(c=>/cannot be used as (?:a )?xyz material/i.test(rsNorm(c.desc))));}
+function rsTypedXyzRoute(boss,deck,ctx){
+ const spec=rsXyzSpec(boss);if(!spec||spec.need!==2)return null;const normal=c=>rsMain(c)&&rsLevel(c)<=4&&!/(?:cannot be normal summoned|must (?:first )?be special summoned|cannot be summoned unless)/.test(rsNorm(c.desc));
+ const self=(c,partner)=>{
+   const d=rsNorm(c.desc);if(/cannot special summon monsters from the extra deck|cannot special summon for the rest of (?:this )?turn/.test(d))return false;
+   if(/(?:must first be|can be) special summoned \(from your hand\) while you control no monsters/.test(d))return true;
+   const q=/if (?:a|an|1) "([^"]+)" monster is on the field, you can special summon this card \(from your hand\)/.exec(d);return Boolean(q&&rsFamily(partner,q[1],ctx));
+ };
+ const spellTarget=(card,c)=>{if(!(rsType(card)&2)||!rsCanSpecial(c))return false;const d=rsNorm(card.desc),m=/^special summon 1 (.+?) from your hand(?: in (?:face-up )?(?:attack|defense) position)?\.$/.exec(d);const selector=m?rsSelector(m[1]):null;return Boolean(selector?.accept(c,ctx));};
+ for(let i=0;i<deck.length;i++)for(let j=i+1;j<deck.length;j++){const a=deck[i],b=deck[j];if(!rsXyzPairAccepted(boss,a,b,ctx))continue;for(const [x,y] of [[a,b],[b,a]])if(normal(x)&&(self(y,x)||deck.some(spell=>spell!==x&&spell!==y&&spellTarget(spell,y))))return {code:'materials-proxy',method:'Xyz',materials:[a.id,b.id],route:'typed-printed-two-body-placement'};}
+ return null;
+}
+const rsBanishReturns=c=>rsMain(c)&&/banish (?:both )?this card(?: from the field)?\b/.test(rsNorm(c.desc))&&/return (?:those banished monsters|this card|both monsters) to (?:the|your) field\b/.test(rsNorm(c.desc));
+const rsPhysicalGy=c=>!(rsType(c)&(16384|16777216))&&!/banish (?:it|this card) when it leaves the field/.test(rsNorm(c.desc));
+function rsDisposableST(c){return !!(rsType(c)&6)&&!(rsType(c)&(131072|262144|524288));}
+function rsGyEvidence(c,deck,ctx,helpers,{fieldOnly=false}={}){
+ if(rsType(c)&16384)return [];
+ const rows=[],d=rsNorm(c.desc);
+ if(!fieldOnly&&rsDisposableST(c))rows.push(c); // normal/quick-play spell or nonpersistent trap can go to GY after use.
+ // Only an independent one-step send from Deck. Do not promote a mill,
+ // a discard or mere textual mention to a deterministic target.
+ if(!fieldOnly&&rsMain(c)){
+   for(const provider of deck){
+     if(!(rsType(provider)&2)||!/^send 1 [^.;:]+ from your deck to (?:the |your )?(?:gy|graveyard)\.$/.test(rsNorm(provider.desc)))continue;
+     const sends=effectEdges(provider).filter(e=>e.kind==='send'&&e.zone==='deck'&&e.independent);
+     if(sends.some(e=>effectTargets(provider,[c],e).length))rows.push(c,provider);
+   }
+ }
+ // A Pendulum card sent straight from the Deck can reach the GY.
+ // This does not establish a field-to-GY path for the same card.
+ if(rsMonster(c)&&!rsPhysicalGy(c))return rows;
+ if(rsMain(c)&&rsOwnFaceup(c,deck,ctx,helpers)){
+   if(/sent to (?:the |your )?(?:graveyard|gy) during the end phase|you can tribute this card|send this card (?:from the field )?to the (?:graveyard|gy)/.test(d))rows.push(c);
+   // A selected controlled body may reach the GY through ordinary battle or tribute. It remains conditional.
+   if(!rows.length&&fieldOnly)rows.push(c);
+ }
+ for(const x of deck.filter(y=>rsExtra(y)&&helpers.extraRoute(y,deck)?.code==='materials-proxy')){
+   const route=helpers.extraRoute(x,deck);if(['same-level-copies','contact-banish'].includes(route.route)||!route.materials?.includes(c.id))continue;
+   if((rsType(x)&(8192|64|67108864))||((rsType(x)&8388608)&&/detach (?:\d+|1 or 2) (?:xyz )?materials?/.test(rsNorm(x.desc))))rows.push(c,x);
+ }
+ if(!fieldOnly&&rsMain(c)&&deck.some(x=>x!==c&&(/(?:send|discard) (?:1 |2 )?(?:card|monster)s? from your hand/.test(rsNorm(x.desc)))))rows.push(c);
+ return [...new Map(rows.map(x=>[x.id,x])).values()];
+}
+function rsEvaluateOn(rule,deck,ctx,helpers){
+ const match=(s,c)=>s?.accept(c,ctx),select=s=>deck.filter(c=>match(s,c));const own=r=>rsOwnFaceup(r,deck,ctx,helpers);
+ const reachableXyz=deck.filter(c=>(rsType(c)&8388608)&&helpers.extraRoute(c,deck)?.code==='materials-proxy'&&helpers.extraRoute(c,deck)?.route!=='same-level-copies');
+ const res=(points,cards,reason,missing=[])=>({points,evidenceCards:[...new Map(cards.map(c=>[c.id,c])).values()],reason,missing});
+ const distinct=(a,b)=>deck.some((x,i)=>x.id===a.id&&deck.some((y,j)=>j!==i&&y.id===b.id));
+ switch(rule.mechanic){
+ case 'xyz-replenish-from-gy':{
+    const bosses=reachableXyz.filter(c=>match(rule.xyz,c));if(!bosses.length)return res(0,[],'no-selected-reachable-qualifying-xyz',['reachable-xyz']);
+    // At the summon window, the chosen materials are still attached.
+    // Reserve physical occurrences, not every copy of a card ID. A later
+    // detach from this same summon is not an earlier GY resource.
+    const supported=[],gy=[];
+    for(const boss of bosses){
+      const route=helpers.extraRoute(boss,deck);
+      if(!route.materials?.length)continue;
+      const spare=deck.filter(c=>c.id!==boss.id);
+      let valid=true;
+      for(const id of route.materials){
+        const i=spare.findIndex(c=>c.id===id);
+        if(i<0){valid=false;break;}
+        spare.splice(i,1);
+      }
+      if(!valid)continue;
+      const supply=spare.filter(c=>rsMain(c)&&match(rule.target,c))
+        .flatMap(c=>rsGyEvidence(c,spare,ctx,helpers));
+      if(supply.length){supported.push(boss);gy.push(...supply);}
+    }
+    if(!supported.length)return res(0,bosses,'no-selected-gy-supply',['eligible-gy-supply']);
+    return res(supported.length>=2?6:5,[...supported,...gy],'reachable-xyz-and-actual-gy-supply-hypothesis');}
+ case 'banish-return-recycle-or-overlay':{
+    const returned=deck.filter(c=>rsBanishReturns(c)&&(!rule.attribute||rsAttr(c)===rule.attribute)&&own(c));
+    if(!returned.length)return res(0,[],'no-selected-actual-banish-return-effect',['return-from-banish']);
+    const candidates=select(rule.target).filter(c=>returned.some(t=>distinct(t,c))).flatMap(c=>rsGyEvidence(c,deck,ctx,helpers));
+    if(!candidates.length)return res(0,returned,'no-distinct-selected-gy-target',['different-gy-resource']);
+    const xyz=reachableXyz.filter(c=>match(rule.xyz,c));return res(xyz.length?5:3,[...returned,...candidates,...xyz],xyz.length?'return-trigger-and-xyz-replenishment':'return-trigger-and-topdeck-fallback');}
+ case 'banish-return-same-level-xyz-draw':{
+    const returns=deck.filter(c=>rsBanishReturns(c)&&own(c)&&rsLevel(c)>0),pairs=[];
+    for(const a of returns)for(const b of deck.filter(rsCanSpecial))if(distinct(a,b)&&rsLevel(a)===rsLevel(b)&&[a,b].some(c=>match(rule.family,c)))for(const x of deck.filter(c=>match(rule.xyz,c)))if(helpers.xyzPair(x,a,b))pairs.push(a,b,x);
+    if(pairs.length)return res(6,pairs,'banish-return-same-level-hand-partner-legal-material-hypothesis');
+    return reachableXyz.length?res(3,reachableXyz,'reachable-xyz-draw-and-stat-branches-only',['banish-return-two-material-line']):res(0,[],'no-reachable-xyz-or-return-line',['reachable-xyz']);}
+ case 'targeted-negation-protection':case 'battle-protection':{
+    const targets=select(rule.target).filter(own);return targets.length?res(rule.limit==='once-duel'?2:3,targets,'qualified-own-body-protection'):res(0,[],'no-selected-qualifying-deployable-target',['qualifying-body']);}
+ case 'summon-trigger-mentioned-support-search':case 'summon-trigger-search':{
+    const trigger=select(rule.trigger).filter(c=>own(c)&&(rule.summon!=='normal'||rsMain(c)&&!/cannot be normal summoned/.test(rsNorm(c.desc))));
+    const target=rule.mentions?deck.filter(c=>(rsType(c)&6)&&rule.mentions.some(n=>rsNorm(c.desc).includes('"'+n+'"'))):select(rule.target);
+    const pairs=trigger.flatMap(a=>target.filter(b=>distinct(a,b)).flatMap(b=>[a,b]));return pairs.length?res(4,pairs,'selected-summon-trigger-and-distinct-search-target'):res(0,trigger,'no-selected-distinct-search-target-or-trigger',['summon-trigger','search-target']);}
+ case 'destroyed-body-replacement':case 'destroyed-body-search':{
+    const triggers=select(rule.trigger).filter(own),targets=select(rule.target).filter(c=>rule.mechanic==='destroyed-body-search'||rsCanSpecial(c));
+    const pairs=triggers.flatMap(a=>targets.filter(b=>distinct(a,b)).flatMap(b=>[a,b]));return pairs.length?res(3,pairs,'selected-trigger-and-distinct-legal-replacement-resource'):res(0,triggers,'no-selected-distinct-replacement-resource',['destroyed-body','different-resource']);}
+ case 'field-to-gy-typed-cost-named-recover':{
+    const triggers=select(rule.trigger).filter(c=>rsMain(c)&&own(c)&&rsPhysicalGy(c));const costs=select(rule.cost).filter(c=>rsMain(c)&&rsPhysicalGy(c));
+    const targets=deck.filter(c=>rule.names.some(n=>rsFamily(c,n.name,ctx)&&(!n.kind||!!(rsType(c)&6))));
+    const pairs=[];for(const trigger of triggers)for(const cost of costs.filter(c=>c.id===trigger.id||rsGyEvidence(c,deck,ctx,helpers,{fieldOnly:true}).length))for(const target of targets)if(distinct(cost,target)&&rsGyEvidence(target,deck,ctx,helpers).length)pairs.push(trigger,cost,target);
+    return pairs.length?res(4,pairs,'field-to-gy-trigger-and-distinct-named-recovery-resource'):res(0,triggers,'no-selected-distinct-named-gy-resource',['typed-gy-trigger','cost-and-other-gy-target']);}
+ case 'opening-random-search':{const targets=select(rule.target).filter(c=>!rsExtra(c));return targets.length?res(4,targets,'selected-opening-access-target'):res(0,[],'no-selected-opening-target',['opening-target']);}
+ case 'passive-typed-stat':{const targets=select(rule.target).filter(own),main=deck.filter(rsMain),mainHits=targets.filter(rsMain).length;const magnitude=rule.value<=100?2:rule.value<=200?4:5,defRole=targets.some(c=>/attack while in face-up defense position|apply (?:its|your monster's|this card's) def for damage calculation|using its def for damage calculation/.test(rsNorm(c.desc))),cap=rule.stat==='def'&&!defRole?Math.max(1,Math.ceil(magnitude*.6)):magnitude;return targets.length?res(Math.max(1,Math.min(cap,Math.round((mainHits/Math.max(1,main.length))*cap)+(targets.some(rsExtra)?1:0))),targets,'typed-static-stat-benefit'):res(0,[],'no-selected-qualifying-body',['qualifying-monster']);}
+ case 'generic-opening-resource':return res(4,[],'generic-opening-resource-not-archetype-synergy');
+ case 'generic-victory-healing':case 'generic-shop-discount':case 'generic-shop-choice':case 'generic-pack-refund':case 'generic-phase-resource':case 'generic-automatic-negation':case 'generic-effect-damage-protection':return res(rule.mechanic==='generic-automatic-negation'?3:2,[],'generic-run-resource-not-archetype-synergy');
+ case 'summon-method-draw':case 'summon-method-economy':{const targets=deck.filter(c=>(rsType(c)&RS_KIND[rule.method])&&helpers.extraRoute(c,deck)?.code==='materials-proxy'&&!['same-level-copies','contact-banish'].includes(helpers.extraRoute(c,deck)?.route));return targets.length?res(rule.mechanic==='summon-method-draw'?4:2,targets,'reachable-selected-summon-method'):res(0,[],'no-selected-reachable-summon-method',['reachable-summon-method']);}
+ case 'summon-trigger-recover':{const triggers=select(rule.trigger).filter(own),targets=select(rule.target).flatMap(c=>rsGyEvidence(c,deck,ctx,helpers));const pairs=triggers.flatMap(a=>targets.filter(b=>match(rule.target,b)&&distinct(a,b)&&(!rule.distinctName||a.name!==b.name)).flatMap(b=>[a,b]));return pairs.length?res(3,pairs,'selected-summon-and-different-gy-resource'):res(0,triggers,'no-selected-recovery-line',['qualifying-summon','distinct-gy-resource']);}
+ case 'typed-hand-cost-gy-revive':{const targets=select(rule.target).filter(rsCanSpecial).filter(c=>rsGyEvidence(c,deck,ctx,helpers).length),costs=select(rule.cost).filter(rsMain);const pairs=targets.flatMap(a=>costs.filter(b=>distinct(a,b)).flatMap(b=>[a,b]));return pairs.length?res(3,pairs,'distinct-selected-gy-revive-and-hand-cost'):res(0,targets,'no-selected-typed-revival-and-cost',['eligible-gy-target','other-hand-cost']);}
+ case 'synchro-material-recover':{const sources=deck.filter(c=>(rsType(c)&8192)&&helpers.extraRoute(c,deck)?.code==='materials-proxy').flatMap(x=>(helpers.extraRoute(x,deck).materials||[]).flatMap(id=>deck.filter(c=>c.id===id&&match(rule.trigger,c)&&rsPhysicalGy(c))));const targets=select(rule.target).filter(c=>rsGyEvidence(c,deck,ctx,helpers).length);const pairs=sources.flatMap(a=>targets.filter(b=>a.name!==b.name&&distinct(a,b)).flatMap(b=>[a,b]));return pairs.length?res(4,pairs,'reachable-synchro-material-and-other-gy-target'):res(0,sources,'no-selected-distinct-material-recovery',['qualified-synchro-material','different-gy-target']);}
+ case 'generic-economy':return res(2,[],'generic-post-victory-economy-not-archetype-synergy');
+ default:return res(0,[],'unknown-mechanic');
+ }
+}
+function evaluateRelicSemantic(relic,context,{deck=context.deck||[],extraRoute=()=>null,xyzPair=()=>false,ownedCards=[]}={}){
+ const rule=compileRelicSemantic(relic?.description),partial=!rule?compileRelicPartial(relic?.description):null;if(partial){const candidates=partial.rules.map(r=>({rule:r,evaluation:rsEvaluateOn(r,deck,context,{extraRoute,xyzPair})})).sort((a,b)=>b.evaluation.points-a.evaluation.points),best=candidates[0],score=partial.scoreAllowed?Math.min(2,best.evaluation.points):0;return {status:score?'partial-conditional':'partial-unscored',points:score,confidence:'partial-self-contained-clause',mechanic:best.rule.mechanic,limit:best.rule.limit,conditions:best.rule.conditions,costs:best.rule.costs,locks:[...best.rule.locks,'other-clauses-not-evaluated'],payoff:best.rule.payoff,evidenceCards:best.evaluation.evidenceCards,reason:partial.scoreAllowed?'only-independent-clause-evaluated':'other-clause-restriction-unverified',missing:best.evaluation.missing};}if(!rule)return {status:'not-assessed',points:0,evidenceCards:[],conditions:[],costs:[],locks:[],payoff:[],reason:'unparsed-complete-effect'};
+ const helpers={extraRoute,xyzPair},selected=rsEvaluateOn(rule,deck,context,helpers),future=selected.points===0&&ownedCards.length?rsEvaluateOn(rule,[...deck,...ownedCards],context,helpers):null;
+ return {status:selected.points?'conditional':future?.points?'future-owned-only':'missing-selected-resource',points:selected.points,confidence:'typed-static-hypothesis',mechanic:rule.mechanic,limit:rule.limit,conditions:rule.conditions,costs:rule.costs,locks:rule.locks,payoff:rule.payoff,evidenceCards:selected.evidenceCards,reason:selected.reason,missing:selected.missing,ownedFuture:future?.points?{reason:future.reason,cardIds:future.evidenceCards.map(c=>c.id)}:null};
+}
+
+/* Text observations only. They are searchable catalogue metadata, never a
+ * scored effect: a clause may be conditional, negated, an opponent action,
+ * or coupled to a restriction in another sentence. */
+function relicClauseObservations(description){
+ const d=rsNorm(description),pick=patterns=>Object.entries(patterns).filter(([,r])=>r.test(d)).map(([key])=>key);
+ return {window:pick({'own-standby':/your standby phase/,'own-end':/your end phase/,'either-standby':/either player's standby phase/,'opponent-turn':/opponent's turn/,'after-victory':/after each victory|if you win (?:the|a) duel/,'start-duel':/start of (?:each|the) duel|opening hand/,'acquisition':/when you acquire/,'shop':/shop|booster pack/,'battle':/battle phase|declares an attack|destroyed by battle|battle damage/,'summon':/normal summon|special summon|fusion summon|synchro summon|xyz summon|link summon|ritual summon/,'gy':/graveyard|\bgy\b/,'banish':/banish/}),frequency:pick({'once-turn':/once per turn/,'once-duel':/once per duel/,'first':/first time/,'repeat':/each time/}),requirements:pick({'level':/level \d+/,'rank':/rank \d+/,'attribute':/\b(?:light|dark|earth|wind|fire|water|divine) monsters?\b/,'named':/"[^"]+"/,'deck':/your deck/,'hand':/your hand/,'extra':/extra deck/,'field':/on the field|you control|monster zone/,'opponent':/opponent/,'copies':/different name|same name|\d+ or more monsters/,'lp':/\blp\b/,'material':/material/}),actions:pick({'draw':/draw \d+ cards?/,'search':/add .*?from your deck to your hand/,'special-summon':/special summon/,'normal-summon':/normal summon/,'destroy':/destroy/,'negate':/negate/,'recover':/from your gy to your hand|from your gy to your deck/,'attach':/attach.*?as material/,'detach':/detach/,'discard':/discard/,'tribute':/tribute/,'send-gy':/send.*?to (?:the |your )?gy/,'banish':/banish/,'stat':/atk|def/,'damage':/damage/,'healing':/gain.*?lp/,'economy':/coins|gold|reroll|shop/}),restrictions:pick({'cannot':/cannot|can not/,'only':/only/,'instead':/instead/,'until':/until/,'rest-turn':/rest of (?:this |the )?turn/,'random':/random/,'limit':/limit|maximum|max\./,'negated':/negated/,'consumed':/consumed/,'requires-different':/different name/})};
+}
+/* Versioned catalogue: every loaded key is represented. A partial structured
+ * stat hint is intentionally not a complete effect, and unknown is not a zero-value verdict. */
+function indexRelicSemantics(content){
+ const retired=new Set(content?.retiredArtifacts||[]),rows=[];
+ for(const [key,raw] of Object.entries(content?.artifacts||{})){
+  const description=String(Array.isArray(raw)?raw[2]:raw?.description||''),definition=RELIC_GRAPH[key]||SR_SYNCHRO_RULES[key]||SR_SHOP_RULES[key],fingerprint=relicFingerprint(description),typed=compileRelicSemantic(description),partial=!typed?compileRelicPartial(description):null,info=content.artifactInfo?.[key],stats=Array.isArray(info?.stats)?info.stats:[];
+  const assessment=definition?(definition.hash===fingerprint?'audited-rule':'changed-definition'):typed?'typed-complete':partial?'typed-partial':stats.length?'structured-stat-partial':'not-assessed';
+  rows.push({key,fingerprint,active:!retired.has(key),assessment,mechanic:typed?.mechanic||definition?.mechanic||null,limit:typed?.limit||definition?.limit||null,conditions:typed?.conditions||definition?.conditions||[],costs:typed?.costs||definition?.costs||[],locks:typed?.locks||definition?.locks||[],payoff:typed?.payoff||definition?.results||[],statClauses:stats.length,partialMechanics:partial?.rules.map(r=>r.mechanic)||[],partialScoreAllowed:partial?.scoreAllowed??null,textObservations:relicClauseObservations(description)});
+ }
+ return {schemaVersion:1,kind:'codex-relic-semantics',rows:rows.sort((a,b)=>a.key.localeCompare(b.key))};
+}
+
+// Internal build identity is stamped deterministically from the source tree at packaging.
+const CODEX_BUILD_FLAG='1.4.0+build.0f86aee8a52b';
+// Shared by the three independent YGORD entry points.
 /* Audited static relic graph. Exact normalized fingerprints; unknown definitions abstain. */
 const rgNorm=x=>String(x??'').normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 function relicFingerprint(text){let n=2166136261;for(const c of rgNorm(text))n=Math.imul(n^c.charCodeAt(0),16777619)>>>0;return n.toString(16).padStart(8,'0');}
@@ -34,7 +294,14 @@ const RELIC_GRAPH=Object.freeze({
  fusion_gate:def('62279f9f','own-standby-or-fusion','per-turn-not-stated',['empty-own-monster-zone-for-extra-summon'],[],['flexible-fusion-materials','conditional-extra-summon'],['summon-restrictions-still-unverified'],[select(fusion,'extra-target'),select(rgMain,'material-resource',[req('fusion-extra',fusion)])]),
  ocean_dominion:def('3b3cbd9d','either-standby','once-duel',['eligible-field-spell-in-deck'],[],['place-field-spell','field-spell-protection'],[],[select(umi,'field-spell-target')]),
  perfect_adaptation:def('82fa2fce','activated-copy-effect','once-turn',['monster-in-either-gy','own-reptile'],[],['copy-name-level-original-stats'],['copy-target-and-timing-unverified'],[select(reptile,'copy-recipient')])});
-function relicGraph(card,relic,context){const definition=RELIC_GRAPH[relic?.key];if(!definition)return {status:'unsupported',nodes:[]};const fingerprint=relicFingerprint(relic.description);if(fingerprint!==definition.hash)return {status:'changed-definition',nodes:[],fingerprint};const chosen=Array.isArray(context?.deck)?[...context.deck]:[];if(card&&!chosen.some(c=>Number(c.id)===Number(card.id)))chosen.push(card);const nodes=[];for(const s of definition.selectors){if(!s.pred(card))continue;const requirements=s.requires.map(r=>({code:r.code,required:r.count,found:chosen.filter(r.pred).length}));nodes.push({role:s.role,status:requirements.some(r=>r.found<r.required)?'missing-static-resource':'conditional',requirements});}return {status:nodes.some(n=>n.status==='conditional')?'conditional':nodes.length?'missing-static-resource':'not-applicable',fingerprint,rule:relic.key,window:definition.window,limit:definition.limit,conditions:[...definition.conditions],costs:[...definition.costs],results:[...definition.results],locks:[...definition.locks],nodes};}
+// AIO 3.1.3 changed two previously audited definitions. Keep exact old and new fingerprints separate.
+const nordicNonToken=c=>nordic(c)&&!(rgType(c)&16384);
+const ironChainSpell=c=>!!(rgType(c)&2)&&(rgNamed(c,'Poison Chain')||rgNamed(c,'Paralyzing Chain'));
+const RELIC_GRAPH_VARIANTS={
+ rd_start_nordic_feast:def('d141a2a1','own-main','once-turn',['faceup-own-nordic-non-token'],['tribute-own-nordic-non-token'],['two-tokens'],['tokens-synchro-aesir-only'],[select(nordicNonToken,'tribute-enabler',[req('aesir-extra',aesir)]),select(aesir,'extra-target',[req('nordic-non-token-cost',nordicNonToken)])]),
+ rd_start_solitary_confinement:def('ed0d5e9a','own-standby-or-own-end','once-turn-standby;other-branch-independent',['standby-discard-search-or-end-phase-no-attack','selected-iron-chain-resource'],['discard-one-iron-chain-for-search-only'],['search-poison-or-paralyzing-chain','conditional-burn','temporary-stat-buff'],[],[select(iron,'trigger-body'),select(ironChainSpell,'search-target',[req('iron-chain-discard',iron)])])
+};
+function relicGraph(card,relic,context){const fingerprint=relicFingerprint(relic?.description);const original=RELIC_GRAPH[relic?.key],variant=RELIC_GRAPH_VARIANTS[relic?.key];const definition=variant?.hash===fingerprint?variant:original;if(!definition)return {status:'unsupported',nodes:[]};if(fingerprint!==definition.hash)return {status:'changed-definition',nodes:[],fingerprint};const chosen=Array.isArray(context?.deck)?[...context.deck]:[];if(card&&!chosen.some(c=>Number(c.id)===Number(card.id)))chosen.push(card);const nodes=[];for(const s of definition.selectors){if(!s.pred(card))continue;const requirements=s.requires.map(r=>({code:r.code,required:r.count,found:chosen.filter(r.pred).length}));nodes.push({role:s.role,status:requirements.some(r=>r.found<r.required)?'missing-static-resource':'conditional',requirements});}return {status:nodes.some(n=>n.status==='conditional')?'conditional':nodes.length?'missing-static-resource':'not-applicable',fingerprint,rule:relic.key,window:definition.window,limit:definition.limit,conditions:[...definition.conditions],costs:[...definition.costs],results:[...definition.results],locks:[...definition.locks],nodes};}
 
 /* Typed resource relationships from explicit printed clauses. Not a duel solver.
  * Match the target's race, Level/ATK restriction and zone; do not infer triggers from family names. */
@@ -138,6 +405,7 @@ function egPredicate(fragment){
  if((m=new RegExp('^('+EG_RACE+')(?:-type)? ').exec(s))){p.race=m[1];s=s.slice(m[0].length);}
  if((m=/^"([^"]+)"\s*/.exec(s))){p.name=m[1];s=s.slice(m[0].length);if(!s){p.exact=true;p.monster=false;return p;}}
  if((m=/^(?:effect )?(tuner(?: monster)?|monster)\b/.exec(s))){p.monster=true;p.tuner=m[1].startsWith('tuner');s=s.slice(m[0].length).trim();}
+ else if((m=/^(spell\/trap|spell(?: card)?|trap(?: card)?)\b/.exec(s))){p.cardType=m[1].startsWith('spell/trap')?6:m[1].startsWith('spell')?2:4;s=s.slice(m[0].length).trim();}
  else return null;
  if((m=/^with (\d+) or (less|more) atk$/.exec(s))){p.atk=+m[1];p.atkOp=m[2];s='';}
  if(s)return null;
@@ -145,7 +413,7 @@ function egPredicate(fragment){
 }
 function egMatches(p,card,provider,kind,exclude=[]){
  if(!p||card.id===provider.id||exclude.some(n=>egName(card)===n))return false;
- if(p.monster&&!egMain(card))return false;
+ if(p.monster&&!egMain(card)||p.cardType&&!(egType(card)&p.cardType))return false;
  if(kind==='summon'&&!egCanSpecial(card))return false;
  if(p.name&&!(p.exact?egName(card)===p.name:egFamily(card,p.name)))return false;
  if(p.race&&p.race!==egRace(card)||p.attr&&p.attr!==egAttr(card)||p.tuner&&!(egType(card)&4096))return false;
@@ -170,17 +438,18 @@ function effectEdges(card){
   const tributeSelf=predicate.race&&egNormal(card)&&egRace(card)===predicate.race&&new RegExp('tribute 1 (?:face-up )?'+predicate.race+'(?:-type)? monster;\\s*$').test(clause);
   const directSpell=Boolean(egType(card)&2)&&/^\s*(?:you can )?$/.test(clause);
   const onNormal=egNormal(card)&&/(?:if|when) this card is normal (?:or special )?summoned[^:]*:\s*(?:you can )?$/.test(clause);
-  rows.push({kind,zone,predicate,exclude:excludes,optional,material,gyTrigger,handCost,battle,independent:!!(tributeSelf||directSpell||onNormal),premise:material?'synchro-material':gyTrigger?'sent-to-gy':handCost?'monster-in-hand-cost':battle?'battle-destruction':tributeSelf?'tribute-self':onNormal?'normal-summon':directSpell?'activate':'conditional'});
+  rows.push({kind,zone,predicate,exclude:excludes,activationClause:clause,optional,material,gyTrigger,handCost,battle,independent:!!(tributeSelf||directSpell||onNormal),premise:material?'synchro-material':gyTrigger?'sent-to-gy':handCost?'monster-in-hand-cost':battle?'battle-destruction':tributeSelf?'tribute-self':onNormal?'normal-summon':directSpell?'activate':'conditional'});
  };
  // Explicit Deck/hand access. Greedy prefix is bounded to prevent crossing sentences and costs.
- for(const m of t.matchAll(/special summon (1 [^.;:]{1,110}?) from your (hand or deck|deck or hand|hand or gy|hand or graveyard|hand|deck|gy|graveyard)\b/g)){
-  const kind='summon',p=egPredicate(m[1]);add(m,kind,m[2],p);
+ for(const m of t.matchAll(/special summon (1 [^.;:]{1,110}?) from your (hand, deck, or (?:gy|graveyard)|hand or deck|deck or hand|hand or gy|hand or graveyard|gy or banishment|graveyard or banishment|hand|deck|gy|graveyard)\b/g)){
+  const kind='summon',p=egPredicate(m[1]);add(m,kind,m[2].replace(/, /g,' or ').replace('or or ','or '),p);
  }
  for(const m of t.matchAll(/add (1 [^.;:]{1,110}?) from your deck to your hand/g)){
   const gap=t.slice(Math.max(0,m.index-24),m.index);
   add(m,'search','deck',egPredicate(m[1]),/can also\s*$|then\s+(?:you can\s*)?$/.test(gap));
  }
  for(const m of t.matchAll(/target (1 [^.;:]{1,110}?) in your (gy|graveyard)(?:, except "[^"]+")?; special summon (?:that target|it)/g))add(m,'summon',m[2],egPredicate(m[1]));
+ for(const m of t.matchAll(/send (1 [^.;:]{1,110}?) from your deck to (?:the |your )?(?:gy|graveyard)/g))add(m,'send','deck',egPredicate(m[1]));
  egCompiled.set(card,rows);return rows;
 }
 function effectTargets(provider,deck,edge){return egUnique(deck.filter(c=>egMatches(edge.predicate,c,provider,edge.kind,edge.exclude)));}
@@ -215,10 +484,7 @@ function egNominalSynchros(card,deck){
  if(!egMain(card)||!egLevel(card))return [];
  const tuner=Boolean(egType(card)&4096),partners=deck.filter(c=>c.id!==card.id&&egMain(c)&&Boolean(egType(c)&4096)!==tuner);
  return egUnique(deck.filter(c=>(egType(c)&8192)&&egLevel(c)>egLevel(card))).filter(boss=>{
-  const line=String(boss.desc||'').split(/\r?\n/,1)[0].trim();
-  const named=/^"([^"]+)"\s*\+\s*1(?:\s*\+| or more)?\s*non-Tuner monsters?$/i.exec(line);
-  if(!named&&!/^1 Tuner\s*\+\s*1(?:\s*\+| or more)?\s*non-Tuner monsters?$/i.test(line))return false;
-  return partners.some(p=>egLevel(p)+egLevel(card)===egLevel(boss)&&(!named||egName(tuner?card:p)===named[1].toLowerCase()));
+  return partners.some(p=>directSynchroHint(boss,[card,p]).code==='materials-proxy');
  });
 }
 function engineRelations(card,deck,{synchro=false}={}){
@@ -228,6 +494,22 @@ function engineRelations(card,deck,{synchro=false}={}){
  if(response?.kind==='missing')warnings.push({code:'engine-missing-response-cost',...response});
  if(response?.kind==='situational')warnings.push({code:'engine-situational-response',...response});
  const outs=edges.map(e=>({...e,targets:effectTargets(card,other,e)})),synchros=synchro&&outs.some(e=>e.material)?egNominalSynchros(card,deck):[];
+ const printed=egText(card);
+ // Independent branches matter: a family exchange/recovery is not made
+ // useless by a missing Fusion or search target, but neither does a family
+ // label make a missing target live. Battle Phase exchange isn't a T1 starter.
+ for(const e of outs.filter(x=>x.kind==='summon'&&x.targets.length&&x.predicate.name)){
+  const discard=/discard this card;\s*$/.test(e.activationClause||'')&&/^(?:hand|gy|graveyard|gy or banishment|graveyard or banishment)$/.test(e.zone);
+  const exchange=/at the (?:start|end) of the battle phase: you can return this card to the hand, and if you do,\s*$/.test(e.activationClause||'')&&/^(?:hand|hand or gy|hand or graveyard)$/.test(e.zone);
+  if(discard)evidence.push({code:'engine-family-discard-extension',role:/gy|graveyard/.test(e.zone)?'recover':'extend',points:Math.min(6,3+e.targets.length),cardIds:e.targets.map(c=>c.id),targetCount:e.targets.length,premise:'Discard effect/cost as printed; valid selected family targets in '+e.zone+'; zone and timing conditional',conditional:true});
+  if(exchange)evidence.push({code:'engine-family-battle-exchange',role:'extend',points:Math.min(5,2+e.targets.length),cardIds:e.targets.map(c=>c.id),targetCount:e.targets.length,premise:'Battle Phase only: returns this card before summoning a matching family target',conditional:true});
+ }
+ // Milling is probabilistic. Require an actual selected GY resource, not
+ // a generic family or the unsupported claim that the mill finds it.
+ if(/(?:you can )?send the top [1-9] cards? of your deck to (?:the |your )?(?:gy|graveyard)/.test(printed)){
+  const targets=egUnique(other.filter(c=>/if this card is in your (?:gy|graveyard).{0,180}special summon this card|(?:if|when) this card is sent to (?:the |your )?(?:gy|graveyard): (?:you can )?special summon/.test(egText(c))));
+  if(targets.length)evidence.push({code:'engine-mill-setup',role:'extend',points:Math.min(6,3+targets.length),cardIds:targets.map(c=>c.id),premise:'Random mill may enable selected GY resource; no guaranteed hit',conditional:true});
+ }
  for(const e of outs){
   if(e.optional)continue;
   if(e.targets.length&&e.material&&synchros.length){
@@ -245,12 +527,37 @@ function engineRelations(card,deck,{synchro=false}={}){
    evidence.push({code:'engine-battle-recruiter',points:3,role:'extend',cardIds:e.targets.slice(0,8).map(c=>c.id),premise:e.premise,conditional:true});
   }
  }
+ // A Tuner exchange requires a controlled Tuner and a distinct-Level
+ // family target remaining in Deck. It is not generic summon access.
+ for(const e of outs.filter(x=>x.kind==='summon'&&x.zone==='deck'&&x.predicate.name&&/tribute 1 tuner monster;\s*$/.test(x.activationClause||''))){
+  if(!/from your deck with a different level than the tributed monster had on the field/.test(printed))continue;
+  const tuners=egUnique(other.filter(c=>egMain(c)&&(egType(c)&4096)));
+  const paths=tuners.flatMap(tuner=>e.targets.filter(target=>egLevel(tuner)>0&&egLevel(target)>0&&egLevel(tuner)!==egLevel(target)).map(target=>({tunerId:tuner.id,targetId:target.id})));
+  if(paths.length)evidence.push({code:'engine-tuner-exchange',role:'extend',points:7,cardIds:[...new Set(paths.flatMap(p=>[p.tunerId,p.targetId]))],paths,premise:'Tribute controlled Tuner; valid family Deck target of a different Level; field and Deck availability conditional',conditional:true});
+ }
+ // Normal-Summon hand extensions are real access even with no Deck
+ // recruiter; preserve this role in full-deck marginal comparisons.
+ for(const e of outs.filter(x=>x.kind==='summon'&&x.zone==='hand'&&x.premise==='normal-summon'&&x.targets.length)){
+  const routes=egUnique(deck.filter(c=>egType(c)&8192)).flatMap(boss=>e.targets.filter(t=>directSynchroHint(boss,[card,t]).code==='materials-proxy').map(t=>({bossId:boss.id,partnerId:t.id})));
+  if(e.targets.length>=2||routes.length)evidence.push({code:'engine-normal-hand-extension',role:'extend',points:Math.min(7,4+e.targets.length),cardIds:e.targets.map(c=>c.id),targetCount:e.targets.length,routes,premise:'Normal Summon plus another matching monster in hand; no extra Normal Summon',conditional:true});
+ }
  if(other.length>=8&&outs.some(e=>e.battle&&e.kind==='summon')&&!outs.some(e=>e.targets.length))warnings.push({code:'engine-missing-recruit-target'});
  const namedRecovery=outs.filter(e=>e.kind==='summon'&&/^(?:gy|graveyard)$/.test(e.zone)&&e.predicate.name);
  if(other.length>=8&&namedRecovery.length&&!namedRecovery.some(e=>e.targets.length))warnings.push({code:'engine-missing-recovery-target'});
  else if(namedRecovery.length&&namedRecovery.every(e=>e.targets.length<=1))warnings.push({code:'engine-thin-recovery'});
  const banishSelf=/must first be special summoned \(from your hand\) by banishing 1 "([^"]+)" monster from your (?:gy|graveyard)/.exec(egText(card));
  if(banishSelf){const targets=other.filter(c=>egMain(c)&&egFamily(c,banishSelf[1]));if(targets.length>=2)evidence.push({code:'engine-banish-extender',points:7,role:'extend',cardIds:egUnique(targets).slice(0,8).map(c=>c.id),targetCount:egUnique(targets).length,premise:'banish-family-from-gy',conditional:true});}
+ // Spell Counter payoff: exact target + actual spell support, never printed
+ // archetype labels by themselves. Enemy spells can also charge it, so low
+ // own spell density is not impossible; it is merely unverified as an engine.
+ const spellCounter=/tribute this card with (\d+) spell counters on it; special summon 1 "([^"]+)" from your hand, deck, or (?:gy|graveyard)/.exec(egText(card));
+ if(spellCounter&&/each time a spell card is activated/.test(egText(card))){
+  const targets=egUnique(other.filter(c=>egName(c)===spellCounter[2]&&egCanSpecial(c)));
+  const spells=other.filter(c=>egType(c)&2),needed=Number(spellCounter[1]);
+  if(targets.length&&spells.length>=needed){
+   evidence.push({code:'engine-spell-counter-access',points:6,role:'access',cardIds:targets.map(c=>c.id),targetCount:targets.length,setupIds:egUnique(spells).slice(0,8).map(c=>c.id),premise:'resolved-spells-and-tribute',spellCopies:spells.length,countersNeeded:needed,conditional:true});
+  }
+ }
  const independent=incoming.filter(e=>e.independent&&e.zone.includes('deck')&&!e.optional);
  const summon=independent.filter(e=>e.kind==='summon'),search=independent.filter(e=>e.kind==='search');
  // A searched high-level monster still needs a summon route; a self-recruiter
@@ -351,34 +658,49 @@ function deckRequirements(card,deck){
  * slots; a material cannot satisfy two requirements. No invented summons. */
 const SM_EXTRA=64|8192|8388608|67108864;
 const smType=c=>Number(c?.data?.type)||0;
-const smLevel=c=>Number(c?.level??c?.data?.level)||0;
-const smText=c=>String(c?.desc||'').normalize('NFKC').replace(/[“”]/g,'"').toLowerCase();
+const smLevel=c=>Number(c?.level)||((Number(c?.data?.level)||0)&255);
+const smText=c=>String(c?.desc||c?.description||'').normalize('NFKC').replace(/[“”]/g,'"').toLowerCase();
 const smName=c=>String(c?.name||'').normalize('NFKC').toLowerCase();
 const smMonster=c=>Boolean(smType(c)&1)&&!(smType(c)&SM_EXTRA);
 const smAttrs=['dark','light','earth','water','fire','wind','divine'];
 const smRaces=['beast-warrior','winged beast','sea serpent','divine-beast','aqua','beast','cyberse','dinosaur','dragon','fairy','fiend','fish','illusion','insect','machine','plant','psychic','pyro','reptile','rock','spellcaster','thunder','warrior','wyrm','zombie'];
 function materialPredicate(phrase){
- const p=phrase.trim().replace(/-type\b/g,'').replace(/\s+/g,' '),m=/^"([^"]+)"( monsters?)?$/.exec(p);
- if(m)return {label:m[2]?p:m[1],exact:!m[2],accept:c=>m[2]?reqFamily(c,m[1]):smName(c)===m[1]};
+ const p=phrase.trim().replace(/-type\b/g,'').replace(/\s+/g,' '),m=/^"([^"]+)"(?: (tuner(?: monsters?)?|non-tuner(?: monsters?)?|monsters?))?$/.exec(p);
+ // A quoted family followed by a class is a qualified family requirement,
+ // not an exact named card or a generic Tuner. reqFamily uses word/alias
+ // boundaries, and the type bit independently enforces the class.
+ if(m)return {label:m[2]?p:m[1],exact:!m[2],accept:c=>m[2]?(reqFamily(c,m[1])||m[2].startsWith('tuner')&&smText(c).includes(`for a synchro summon, you can substitute this card for any 1 "${m[1]}" tuner`))&&Boolean(smType(c)&1)&&(!m[2].startsWith('tuner')||Boolean(smType(c)&4096))&&(!m[2].startsWith('non-tuner')||!(smType(c)&4096)):smName(c)===m[1]};
  const tuner=/\bnon-tuner\b/.test(p)?false:/\btuner\b/.test(p)?true:null;
- const sans=p.replace(/\bnon-tuner\b|\btuner\b|\bmonsters?\b/g,' ').trim().replace(/\s+/g,' ');
+ const synchro=/\bsynchro\b/.test(p);
+ const sans=p.replace(/\bnon-tuner\b|\btuner\b|\bsynchro\b|\bmonsters?\b/g,' ').trim().replace(/\s+/g,' ');
  const attrs=smAttrs.filter(a=>sans===a||sans.startsWith(a+' ')||sans.endsWith(' '+a));
  const races=smRaces.filter(r=>sans===r||sans.startsWith(r+' ')||sans.endsWith(' '+r)).sort((a,b)=>b.length-a.length);
  const trait=/\bnormal\b/.test(sans)?16:/\beffect\b/.test(sans)?32:null;
  let rest=sans;for(const x of [...attrs,...races.slice(0,1),'normal','effect'])rest=rest.replace(x,'').trim();
  if(rest)return null;
  if(!p||!tuner&&tuner!==false&&!/monsters?/.test(p)&&!attrs.length&&!races.length&&!trait)return null;
- return {label:p,exact:false,accept:c=>smMonster(c)&&(tuner===null||Boolean(smType(c)&4096)===tuner)&&(!attrs.length||attrs.some(a=>String(c.attribute||'').toLowerCase()===a))&&(!races.length||String(c.race||'').toLowerCase()===races[0])&&(!trait||Boolean(smType(c)&trait))};
+ return {label:p,exact:false,accept:c=>Boolean(smType(c)&1)&&(!synchro||Boolean(smType(c)&8192))&&(tuner===null||Boolean(smType(c)&4096)===tuner)&&(!attrs.length||attrs.some(a=>String(c.attribute||'').toLowerCase()===a))&&(!races.length||String(c.race||'').toLowerCase()===races[0])&&(!trait||Boolean(smType(c)&trait))};
 }
 function parseSlots(card){
- const line=smText(card).split(/\r?\n/,1)[0].trim();
+ const text=smText(card),line=text.split(/\r\n|\r|\n/,1)[0].trim();
  // A + immediately following digits is the variable minimum; the spaced +
  // separates slots. Reject unsupported phrases rather than hallucinate them.
- const parts=line.split(/\s+\+\s+/),slots=[];
- for(const raw of parts){const m=/^(?:(\d+)(\+| or more)?\s+)?(.+)$/.exec(raw);if(!m)return null;const p=materialPredicate(m[3]);if(!p)return null;
-  const n=Number(m[1]||1);if(n<1||n>5)return null;slots.push({...p,count:n,variable:Boolean(m[2])});}
- return slots;
+ const parse=value=>{
+  const parts=value.split(/\s+\+\s+/),slots=[];
+  for(const raw of parts){const m=/^(?:(\d+)(\+| or more)?\s+)?(.+)$/.exec(raw);if(!m)return null;const p=materialPredicate(m[3]);if(!p)return null;
+   const n=Number(m[1]||1);if(n<1||n>5)return null;slots.push({...p,count:n,variable:Boolean(m[2])});}
+  return slots;
+ };
+ const exact=parse(line);if(exact)return exact;
+ // Some mod loaders flatten the printed recipe and the first effect into
+ // one line. Only cut at an explicit monster-slot/effect boundary.
+ if(smType(card)&8192){
+  const prefix=/^(.+?\s+\+\s+.+?\bmonsters?)(?=\.?\s+(?:if|when|once|during|this card|you can|you cannot|cannot|must|while|for each|neither|both|your opponent)\b)/i.exec(line);
+  if(prefix)return parse(prefix[1]);
+ }
+ return null;
 }
+
 function assignSlots(slots,bodies,allowSub=false){
  const flat=slots.flatMap(s=>Array.from({length:s.count},()=>s));
  const substitute=c=>/substitut(?:e|ion).{0,80}fusion material/i.test(c.desc||'');
@@ -394,33 +716,155 @@ function fusionHint(card,deck,context){
  const slots=parseSlots(card);if(!slots)return {code:'materials-unverified',method:'Fusion'};
  const bodies=deck.filter(smMonster),t=smText(card),strict=/fusion summon of this card can only be done with the above|must use the above fusion materials|must be fusion summoned with the above/i.test(t);
  const materials=assignSlots(slots,bodies,!strict);
+ // A reference to a past Fusion Summon is not a summoning action.
+ // Do not mistake the narrower copy-density parser for a complete method
+ // parser: exact class/attribute/alias and hand-only procedures are valid.
+ const namedLock=/must (?:first )?be special summoned (?:with|by) (?:the effect of )?"([^"]+)"/.exec(t);
  const method=deck.some(c=>{
-  if(!(smType(c)&2))return false;
-  const text=smText(c);if(!/\bfusion summon\b/.test(text))return false;
-  const name=/fusion summon 1 "([^"]+)" fusion monster/.exec(text);
-  return !name||reqFamily(card,name[1]);
- })||context.relics.some(r=>r.key==='fusion_time');
+  const action=qFusionRouteActivation(c);
+  return action&&action.accept(card)&&(!namedLock||smName(c)===namedLock[1]||smText(c).includes(`this card is always treated as "${namedLock[1]}"`));
+ })||!namedLock&&context.relics.some(r=>r.key==='fusion_time');
  // Contact/alternative summon conditions need a board-aware model, not a
  // fictitious Polymerization requirement.
- if(/must (?:first )?be special summoned.{0,125}by sending the above/.test(t))return {code:'materials-unverified',method:'Fusion',reason:'contact-method'};
+ // Exact printed contact-banish procedure is independent of Polymerization.
+ // It still requires both specific monsters actually controlled; physical
+ // selection alone is a conditional material hypothesis, not a summon claim.
+ if(/must (?:first )?be special summoned \(from your extra deck\) by banishing the above cards you control/.test(t)&&slots.every(s=>s.exact)){
+  const exact=assignSlots(slots,bodies,false);
+  return {code:exact?'materials-proxy':'materials-missing',method:'Fusion',route:'contact-banish',materials:exact||[],reason:'printed-contact-field-requirement',strict:true};
+ }
+ if(/must (?:first )?be special summoned.{0,125}by (?:sending|banishing|shuffling|tributing|returning) the above/.test(t))return {code:'materials-unverified',method:'Fusion',reason:'contact-method'};
  return {code:materials&&method?'materials-proxy':'materials-missing',method:'Fusion',materials:materials||[],missing:materials?[]:slots.filter(s=>bodies.filter(s.accept).length<s.count).map(s=>s.label).concat(slots.every(s=>bodies.filter(s.accept).length>=s.count)?slots.map(s=>s.label):[]),spellMissing:!method,strict};
 }
-function synchroHint(card,deck){
+// If the obvious hand-self-special resource locks Extra summons to a
+// printed race/attribute, don't call an incompatible nominal recipe ready.
+// Other legal placement lines may exist; these remain unverified here.
+// An unconditional printed material lock is separate from the boss recipe.
+// Unrecognised exceptions cannot prove an allowed summon.
+const smLockCache=new WeakMap();
+function smLockText(card){
+ const known=smLockCache.get(card);
+ if(known&&known.desc===card.desc&&known.description===card.description)return known.value;
+ const value=smText(card).replace(/\s+/g,' ').trim();
+ smLockCache.set(card,{desc:card.desc,description:card.description,value});
+ return value;
+}
+function smSynchroTargetFits(material,boss){
+ const text=smLockText(material);
+ const lock=/(?:^|\. |] )cannot be used as (?:a )?synchro material, except for the synchro summon of (?:an? )?([^.]+)/.exec(text);
+ if(!lock)return true;
+ const phrase=lock[1].split(', and all other materials')[0];
+ const family=/^"([^"]+)" (?:synchro )?monster$/.exec(phrase);
+ if(family)return reqFamily(boss,family[1]);
+ const mention=/^monster that mentions a "([^"]+)" tuner as material$/.exec(phrase);
+ if(mention)return smText(boss).split(/[\r\n]/,1)[0].includes('"'+mention[1]+'" tuner');
+ return materialPredicate(phrase)?.accept(boss)===true;
+}
+function smPartnerFits(source,partner){
+ const text=smLockText(source);
+ const level=/the other synchro material\(s\) cannot be level (\d+)/.exec(text);
+ if(level&&smLevel(partner)===Number(level[1]))return false;
+ const family=/all other materials (?:must be|are) "([^"]+)" (pendulum )?monsters/.exec(text);
+ if(!family)return true;
+ return reqFamily(partner,family[1])&&(!family[2]||!!(smType(partner)&16777216));
+}
+function smPairFits(a,b){return smPartnerFits(a,b)&&smPartnerFits(b,a);}
+function smLockFits(material,boss){
+ if((smType(boss)&8192)&&!smSynchroTargetFits(material,boss))return false;
+ const text=smText(material).replace(/\s+/g,' '),m=/special summon this card from your hand, also you cannot special summon monsters from the extra deck for the rest of this turn, except ([a-z -]+?) monsters/.exec(text);
+ if(!m)return true;
+ const allowed=m[1].replace(/-type$/,'').trim();
+ return allowed===String(boss.race||'').toLowerCase()||allowed===String(boss.attribute||'').toLowerCase();
+}
+// Exact mandatory adjustment (e.g. a Tuner's level is reduced when used
+// outside a named Synchro). Do not use the printed Level in that case.
+function smMaterialLevel(c,boss){
+ const text=smText(c).replace(/\s+/g,' '),m=/when using this card as synchro material for the synchro summon of a monster other than "([^"]+)", reduce this card.s level by (\d+)/.exec(text);
+ if(m)return Math.max(0,smLevel(c)-(smName(boss)===m[1]?0:Number(m[2])));
+ return smLevel(c);
+}
+function smDeployable(c,deck){
+ const req=/cannot be summoned unless you control (?:a|an|1) face-up ["“]([^"”]+)["”]/i.exec(smText(c));
+ return !req||deck.some(x=>smName(x)===req[1]);
+}
+function directSynchroHint(card,deck){
  const slots=parseSlots(card),level=smLevel(card);if(!slots||slots.length!==2||slots[0].count!==1||!level)return {code:'materials-unverified',method:'Synchro'};
- const bodies=deck.filter(smMonster);
+ const bodies=deck.filter(c=>smMonster(c)&&smDeployable(c,deck)&&!(/cannot be used as (?:a )?synchro material[.!]/i.test(smText(c)))&&smLockFits(c,card));
  for(const tuner of bodies.filter(c=>Boolean(smType(c)&4096)&&slots[0].accept(c))){
-  const target=level-smLevel(tuner);if(target<=0)continue;
-  const options=bodies.filter(c=>c!==tuner&&!(smType(c)&4096)&&slots[1].accept(c)),dp=new Map([['0:0',[]]]);
-  for(const body of options){const l=smLevel(body);if(!l)continue;
-   for(const [key,path] of [...dp]){const sum=Number(key.split(':')[0]);if(sum+l>target)continue;const next=[...path,body.id];dp.set((sum+l)+':'+next.length,next);}
+  const target=level-smMaterialLevel(tuner,card);if(target<=0)continue;
+  const options=bodies.filter(c=>c!==tuner&&!(smType(c)&4096)&&slots[1].accept(c)&&smPairFits(tuner,c)),dp=new Map([['0:0',[]]]);
+  const byId=new Map(options.map(c=>[c.id,c]));
+  for(const body of options){const l=smMaterialLevel(body,card);if(!l)continue;
+   for(const [key,path] of [...dp]){
+    const sum=Number(key.split(':')[0]);
+    if(sum+l>target||path.some(id=>!smPairFits(byId.get(id),body)))continue;
+    const next=[...path,body.id];dp.set((sum+l)+':'+next.length,next);
+   }
   }
   const path=[...dp.entries()].filter(([key,path])=>Number(key.split(':')[0])===target&&path.length>=slots[1].count&&(slots[1].variable||path.length===slots[1].count)).sort((a,b)=>a[1].length-b[1].length)[0]?.[1];if(path)return {code:'materials-proxy',method:'Synchro',materials:[tuner.id,...path]};
  }
  return {code:'materials-missing',method:'Synchro'};
 }
+// A bounded Synchro-climb search. Selected Extra monsters count only if
+// a separate nominal direct recipe reaches each of them from different
+// physical Main copies. This is a material plan, not a same-turn combo.
+function synchroClimbHint(card,deck){
+ const slots=parseSlots(card),level=smLevel(card);
+ if(!slots||slots.length!==2||slots[0].count!==1||!level)return null;
+ const physical=deck.map((c,i)=>({c,i})).filter(x=>smMonster(x.c)&&smDeployable(x.c,deck)&&smLevel(x.c)>0&&!/cannot be used as (?:a )?synchro material[.!]/i.test(smText(x.c)));
+ // Each intermediate checks its own target. A material consumed in the
+ // first summon is not also a material of the final boss.
+ const directInputs=physical.map(x=>({c:x.c,indices:[x.i],extra:[]}));
+ // Enumerate a bounded, representative set of physical recipes. Excluding
+ // an occupied index prevents a single card from being used by both branches.
+ const disjoint=(a,b)=>a.every(i=>!b.includes(i));
+ function recipe(target,inputs,requireExtra=false,max=12){
+  const rs=parseSlots(target),lvl=smLevel(target);if(!rs||rs.length!==2||rs[0].count!==1||!lvl)return [];
+  const byId=new Map(inputs.map(x=>[x.c.id,x.c]));
+  const out=[],tuners=inputs.filter(x=>(smType(x.c)&4096)&&rs[0].accept(x.c)&&smLockFits(x.c,target));
+  const others=inputs.filter(x=>!(smType(x.c)&4096)&&rs[1].accept(x.c)&&smLevel(x.c)>0&&smLockFits(x.c,target));
+  for(const tuner of tuners){
+   const needed=lvl-smMaterialLevel(tuner.c,target);if(needed<=0)continue;
+   const byState=new Map([['0:0',[{indices:[...tuner.indices],extra:[...tuner.extra],materials:[tuner.c.id]}]]]);
+   for(const body of others){
+    for(const [key,paths] of [...byState].map(([k,v])=>[k,[...v]])){
+     const [sum,count]=key.split(':').map(Number),total=sum+smMaterialLevel(body.c,target);if(total>needed||count>=needed||!rs[1].variable&&count>=rs[1].count)continue;
+     const nk=total+':'+(count+1),bucket=byState.get(nk)||[];
+     for(const p of paths){
+      if(bucket.length>=max)break;
+      if(!disjoint(p.indices,body.indices)||!disjoint(p.extra,body.extra))continue;
+      if(p.materials.some(id=>!smPairFits(byId.get(id),body.c)))continue;
+      bucket.push({indices:[...p.indices,...body.indices],extra:[...p.extra,...body.extra],materials:[...p.materials,body.c.id]});
+     }
+     if(bucket.length)byState.set(nk,bucket);
+    }
+   }
+   for(const [key,paths] of byState){
+    const [sum,count]=key.split(':').map(Number);
+    if(sum!==needed||count<rs[1].count||!rs[1].variable&&count!==rs[1].count)continue;
+    for(const path of paths)if(!requireExtra||path.extra.length){out.push(path);if(out.length>=max)return out;}
+   }
+  }
+  return out;
+ }
+ const available=[...directInputs];
+ // Each physical Extra copy is a distinct intermediate; evaluate direct
+ // Main-only paths for it, never count itself or an unselected monster.
+ for(const [i,boss] of deck.entries()){
+  if(boss.id===card.id||!(smType(boss)&8192)||smLevel(boss)>=level||!smLockFits(boss,card)||/cannot be used as (?:a )?synchro material[.!]/i.test(smText(boss)))continue;
+  for(const path of recipe(boss,directInputs,false,8))available.push({c:boss,indices:path.indices,extra:[i]});
+ }
+ if(available.length===directInputs.length)return null;
+ const path=recipe(card,available,true,8)[0];
+ return path?{code:'materials-proxy',method:'Synchro',route:'synchro-climb',materials:path.materials,setupMaterials:path.indices.map(i=>deck[i].id),intermediate:path.extra.map(i=>deck[i].id),conditional:true}:null;
+}
+function synchroHint(card,deck){
+ const direct=directSynchroHint(card,deck);
+ return direct.code==='materials-proxy'?direct:synchroClimbHint(card,deck)||direct;
+}
 function linkHint(card,deck){
  const slots=parseSlots(card),rating=smLevel(card);if(!slots||slots.length!==1||!rating||!slots[0].variable&&slots[0].count!==rating)return {code:'materials-unverified',method:'Link'};
- const bodies=deck.filter(c=>smMonster(c)&&slots[0].accept(c));
+ const bodies=deck.filter(c=>smMonster(c)&&slots[0].accept(c)&&smLockFits(c,card));
  // Direct Main Deck bodies contribute 1 each. For variable slots, a Link
  // climb might work with fewer bodies but is not established by this check.
  if(bodies.length>=rating&&rating>=slots[0].count)return {code:'materials-proxy',method:'Link',materials:bodies.slice(0,rating).map(c=>c.id)};
@@ -438,18 +882,61 @@ const xpText=c=>String(c?.desc||'').normalize('NFKC').replace(/[“”]/g,'"').t
 const xpName=c=>String(c?.name||'').normalize('NFKC').toLowerCase();
 const xpFamily=(c,name)=>xpName(c)===name||xpName(c).startsWith(name+' ')||xpName(c).endsWith(' '+name)||xpName(c).includes(' '+name+' ')||xpName(c).startsWith(name+'-')||xpName(c).endsWith('-'+name)||xpName(c).includes('-'+name+'-')||name==='roid'&&xpName(c).endsWith('roid');
 const xpNormal=c=>xpMain(c)&&xpLevel(c)>0&&xpLevel(c)<=4&&!(xpType(c)&128)&&!/cannot be normal summoned|must (?:first )?be special summoned/.test(xpText(c));
+// Free empty-field hand placement is not a Normal Summon. Recognize only
+// explicit self-summon clauses, never opponent-dependent or GY placement.
+function xpEmptyHandSpecial(c){
+ if(!xpMain(c)||xpLevel(c)<=0||xpType(c)&128)return false;
+ const t=xpText(c);
+ return /(?:^|\. )if you control no monsters,? (?:you can )?special summon this card(?: \(from your hand\)| from your hand)(?:\.|$)/.test(t)||
+  /(?:^|\. )must first be special summoned \(from your hand\) while you control no monsters(?:\.|$)/.test(t);
+}
 function xpSpecialFamily(c,deck){
- const text=xpText(c),m=/if you control (?:a|an|1) "([^"]+)" monster,? (?:you can )?special summon this card(?: \(from your hand\)| from your hand)/.exec(text);
- return m?{family:m[1],partners:deck.filter(p=>xpMain(p)&&p.id!==c.id&&xpFamily(p,m[1]))}:null;
+ const text=xpText(c),m=/(?:^|\. )if (?:you control (?:a|an|1) "([^"]+)" monster|a "([^"]+)" monster is on the field),? (?:you can )?special summon this card(?: \(from your hand\)| from your hand)/.exec(text);
+ const family=m?.[1]||m?.[2];
+ return family?{family,partners:deck.filter(p=>xpMain(p)&&p.id!==c.id&&xpFamily(p,family))}:null;
 }
 function xpCopySummon(c,deck){
  const m=/when this card is normal summoned: (?:you can )?special summon 1 "([^"]+)" monster from your hand, and if you do, this card.s level becomes the current level of that special summoned monster/.exec(xpText(c));
  return m&&xpNormal(c)?deck.filter(p=>xpMain(p)&&p.id!==c.id&&xpFamily(p,m[1])&&xpLevel(p)>0):[];
 }
+// Derived structural facts from YGORD 0.2.72 and AIO 3.1.3 public card definitions; no raw card text. Exact full/effect-body fingerprint, ID, Xyz type and rank are required.
+const XP_RECIPE_REFERENCE={"1621413":[3,5,null,5,"f89b443b","831e0366"],"2530830":[3,9,null,9,"a82acb47","46879396"],"3758046":[2,4,"fiend",4,"187a68be","ae09fe02"],"6511113":[2,4,null,4,"57970f3b","c1183fe0"],"6983839":[2,4,null,4,"1b2e827f","4efbe21c"],"7194917":[2,4,null,4,"40003f7b","a7e6333a"],"10678778":[2,8,null,8,"24a8af47","1a2f2e3c"],"11510448":[3,4,null,4,"a7bb23f9","fc86b269"],"11646785":[2,4,null,4,"0395b161","608ecc72"],"12219047":[2,2,null,2,"4e810134","0c3e3d9d"],"12632096":[3,9,null,9,"83d849a7","a94686fc"],"15092394":[2,5,null,5,"18d4ce86","faa72e56"],"16195942":[2,4,null,4,"c0d31f18","f48767d9"],"16691074":[2,7,null,7,"fd4a69f7","5a54474d"],"17016362":[2,4,"spellcaster",4,"ae0a9a27","b702c443"],"18963306":[2,8,null,8,"49b113ca","270147ef"],"19891310":[3,3,null,3,"9b55f6ab","fa6999c4"],"21313376":[2,5,null,5,"4368a99b","07a5f20b"],"21521304":[2,6,null,6,"74ac3082","d395bfd3"],"23603403":[2,8,"winged beast",8,"3828fb8b","5a9494fb"],"23649496":[2,4,null,4,"f31409d5","a1edd172"],"25853045":[3,4,"water",4,"67981f07","c6cd6cc6"],"26556950":[2,11,null,11,"2c8754d3","471c8b3a"],"27552504":[2,6,null,6,"321c60cb","e7c73a44"],"29085954":[2,1,null,1,"92138736","2dc73102"],"30100551":[2,4,null,4,"df446c4d","f0a2c7b0"],"33909817":[2,1,null,1,"d24d5ef9","1c04e6ed"],"36776089":[2,2,null,2,"8ea9937a","8f8d6c71"],"37279508":[2,4,"water",4,"60824481","6d410305"],"37649320":[2,2,null,2,"81bd17fb","ef7ff86e"],"39030163":[3,8,null,8,"27726beb","062c8eff"],"43047672":[3,12,null,12,"9f97bb00","a684a15f"],"44311445":[2,5,"earth",5,"2e2feacc","e4fa9b50"],"44405066":[2,7,null,7,"dc492041","b342dd6b"],"45533023":[3,5,"winged beast",5,"b6243d25","afa0d470"],"45742626":[2,6,null,6,"4f988733","05997208"],"46871387":[2,4,null,4,"c00116d0","1651264f"],"48905153":[4,4,null,4,"c81f58b7","11173570"],"49032236":[2,10,null,10,"bc296f91","b8f7e605"],"49121795":[2,4,"machine",4,"6213cbc2","7c3fa1b3"],"51497409":[2,3,"fiend",3,"d73362c9","fcb33400"],"51543904":[3,10,null,10,"80c120dd","db1bb078"],"53334641":[2,4,null,4,"7a16ce78","5d64ea41"],"53701457":[2,7,null,7,"b5603420","01aa8a26"],"54358015":[2,4,"dragon",4,"1c2ab2db","9061da09"],"55470553":[2,4,null,4,"99504845","82b08d6c"],"56292140":[3,3,null,3,"7e2bac2a","b8132a75"],"56638325":[3,4,null,4,"e9486fd9","79f2f289"],"56832966":[3,5,"light",5,"62259052","a193eb37"],"57031794":[2,5,null,5,"6656e226","7486a1b6"],"57707471":[2,6,null,6,"96976d4f","47581c12"],"58820923":[3,9,null,9,"a39fddef","4526fd36"],"62070231":[2,5,"water",5,"df598dbb","d959a1be"],"62541668":[2,12,null,12,"69860a92","6593548c"],"62709239":[2,3,null,3,"b5c87178","875d21e2"],"63767246":[2,8,null,8,"953cb386","a4da598f"],"66547759":[2,8,null,8,"9531db64","9f6459a1"],"71612253":[2,5,null,5,"7ec0cde8","3deab998"],"71921856":[2,4,null,4,"45e38a2b","55fadf78"],"73347079":[2,4,null,4,"af230275","d081cf86"],"73887236":[3,4,"winged beast",4,"434f8f35","33ec4559"],"74393852":[5,4,null,4,"a7aa22a8","52fd06c6"],"80796456":[2,4,null,4,"ceee0f5a","57d20b91"],"81927732":[3,6,"winged beast",6,"97034375","52107a33"],"82633039":[2,4,null,4,"0fe1caed","ac594c3a"],"82697249":[2,4,null,4,"42015f59","c05278fa"],"83531441":[2,3,null,3,"91fdcc92","05079490"],"84025439":[3,12,null,12,"68e54f94","a213579f"],"84224627":[2,2,null,2,"e8dd669d","076063fc"],"85115440":[2,4,null,4,"7c3debe9","8e66b992"],"85252081":[2,3,null,3,"fd98df1a","26f9c14c"],"85551711":[2,7,"spellcaster",7,"b3fe4e21","cedc87f1"],"86221741":[3,10,"winged beast",10,"34fb3e06","9f00a844"],"86532744":[3,4,"light",4,"bf2843ef","249715d3"],"90098780":[2,3,null,3,"5684f1f5","94168ba3"],"90162951":[2,10,null,10,"118d10bf","750344ab"],"90809975":[2,2,"aqua",2,"b817fb57","6095fe94"],"91499077":[2,4,null,4,"a6708f7a","b6c83187"],"93108839":[2,4,null,4,"45252ca0","b85037f3"],"93713837":[2,6,null,6,"3a9daf15","3fc5b164"],"96471335":[2,7,null,7,"8f9e3dd1","9dfbb63f"],"96592102":[2,4,"winged beast",4,"69fc1c73","59f9c8af"],"99469936":[3,6,"water",6,"16f88df0","7641937d"],"4019153":[3,1,null,1,"129c9e1b","897e4bb2"],"4997565":[2,3,null,3,"32aeb24a","8f25c420"],"6284176":[2,6,null,6,"e1dbed3c","c2f9b671"],"8165596":[2,8,null,8,"f040cbe1","e6c4001c"],"8809344":[2,4,null,4,"5826af6c","b9c65613"],"15232745":[3,1,null,1,"129c9e1b","897e4bb2"],"16643334":[2,4,null,4,"d8e99416","966c42cb"],"20248754":[2,4,null,4,"445b72eb","48835c08"],"23085002":[2,8,null,8,"cea2896f","5213b264"],"23672629":[2,5,null,5,"b96fd5f1","26b4d601"],"24701066":[2,5,null,5,"112fcaf7","eceef347"],"26096328":[3,11,null,11,"0e6ad994","4bf015b6"],"27240101":[2,1,null,1,"f6562a8e","36bdb53a"],"28400508":[2,8,null,8,"e6df693a","b32bc44b"],"28981598":[2,9,null,9,"a54112c4","37e26420"],"32530043":[2,4,null,4,"8df4f980","af1d571b"],"33779875":[2,8,null,8,"713c3bf6","62279939"],"34945480":[3,5,null,5,"e70154c4","bf489141"],"39622156":[2,3,null,3,"40856c20","10d32892"],"42230449":[3,1,null,1,"129c9e1b","897e4bb2"],"54191698":[2,2,null,2,"87c69dc9","1803308c"],"55285840":[2,4,null,4,"d6f8f79d","2df6389c"],"56337500":[2,3,null,3,"992bb0ab","8e9b1fd9"],"57450198":[2,7,null,7,"a25ac6f6","6a001854"],"59208943":[2,4,null,4,"4864b36b","4c717c5e"],"59479050":[2,3,null,3,"a010b41a","8066a9e0"],"60195675":[2,7,null,7,"af006a0d","07b4cfef"],"61248471":[2,6,null,6,"706a5810","fa9a05cd"],"61399402":[2,4,null,4,"2bfa937a","7e912a87"],"62517849":[2,4,null,4,"d97b6781","ffc50a74"],"66011101":[2,4,null,4,"2d5108d3","5c5493ca"],"78625448":[3,1,null,1,"129c9e1b","897e4bb2"],"79559912":[2,6,"fiend",6,"0f941520","6180953b"],"79747096":[4,2,null,2,"1611f879","95c1a50a"],"86331741":[2,4,null,4,"11464977","a0500348"],"87327776":[2,3,null,3,"2d57631e","708892e0"],"88021907":[3,4,null,4,"7ec4b9c5","d5c0f755"],"90590303":[2,4,null,4,"938be706","e2e5b3fd"],"92015800":[2,7,null,7,"4798c8e3","f02a93e5"],"93854893":[2,8,null,8,"9ad856d8","ea832011"],"95474755":[2,7,null,7,"36dcb158","ecfa8492"],"97584719":[2,9,null,9,"4a2957a6","951bf3ca"],"359563":[2,4,"dark",4,"349c5c92","0c856015"],"440556":[2,4,"water",4,"1da3015a","9377e21e"],"581014":[2,4,null,4,"f67bf037","be9048da"],"770365":[2,5,"spellcaster",5,"17353878","1f53f9dd"],"1249315":[2,2,null,2,"556a29ef","cfcce5e0"],"1426714":[2,3,null,3,"701e3e5a","fe615dd8"],"1639384":[2,8,null,8,"2cb94832","073df253"],"1855932":[2,4,"beast-warrior",4,"f66501b1","58435b97"],"1992816":[2,9,null,9,"676efebd","69e18b69"],"2061963":[3,4,null,4,"5d057b0c","76afa11c"],"2191144":[3,4,null,4,"b94eb16b","935183db"],"2407234":[3,4,null,4,"3de40e0d","def95b1d"],"2766877":[2,2,null,2,"a3d089a8","e22573c1"],"2978414":[2,8,"dragon",8,"f4341be9","53fd6948"],"3790062":[2,2,"dark",2,"3a59cf95","85470b2c"],"3814632":[2,10,null,10,"1c563c71","adba2bf5"],"3989465":[2,3,null,3,"f2f33f2c","a49e076e"],"4423206":[2,3,null,3,"9369b13b","5b716b11"],"5014629":[2,3,null,3,"36e8dbfb","58db24b5"],"6165656":[4,9,null,9,"b2276bfd","3ab2ccf7"],"6387204":[3,7,null,7,"f47973e9","11c0bf32"],"9161357":[2,6,null,6,"3cf450ef","f81f7516"],"10002346":[2,2,null,2,"110c6c94","5e1752c7"],"10389142":[2,7,null,7,"b846d2a6","bc6ab2bc"],"11398059":[2,4,null,4,"093e1332","e8e4450f"],"11411223":[3,4,null,4,"162b80fd","5496bf4d"],"11522979":[4,5,null,5,"8c723eed","a1fbb243"],"12014404":[2,4,null,4,"9af92bcc","d634aeef"],"12533811":[3,1,null,1,"ce92b236","db722235"],"12744567":[3,5,null,5,"b14b776b","8c93646a"],"13030280":[3,5,null,5,"8a575696","30242633"],"13183454":[2,5,"winged beast",5,"d08a8191","ebb1c19d"],"14152862":[2,6,"spellcaster",6,"1a0ff7bc","63621f9d"],"15561463":[2,6,null,6,"16182d86","b32e88d5"],"15914410":[2,3,null,3,"48e0e2c0","0b998a8e"],"16037007":[2,7,null,7,"54244ae2","7b5e06d0"],"16259549":[2,3,null,3,"453707a4","cd3d7bba"],"18511599":[2,6,"dinosaur",6,"2296464f","f741cb67"],"19333131":[2,5,null,5,"b0793bc9","e1e5e5d9"],"19684740":[3,6,null,6,"a04d4947","be299e39"],"20563387":[3,5,null,5,"a34517e1","5c577042"],"20785975":[3,5,null,5,"b30a9111","b4915494"],"21044178":[2,4,null,4,"0dd6ce20","8b30218d"],"21501505":[2,4,null,4,"9c1fb52c","9251f581"],"22110647":[2,7,null,7,"680902f4","33a411c6"],"22653490":[2,4,"wind",4,"0714dd54","7dd8669f"],"23454876":[3,5,null,5,"b3180b9c","2e45f5eb"],"23998625":[3,5,null,5,"ce35e8c9","d9bd5e94"],"25341652":[2,4,null,4,"8373332e","8f24984f"],"26211048":[2,5,"insect",5,"2c4e34da","a061f636"],"26329679":[2,4,"light",4,"d2eccb75","48170e4c"],"26563200":[2,3,null,3,"7cdf8d79","973d181b"],"27337596":[2,6,"dragon",6,"aa320927","8080c863"],"28150174":[2,4,null,4,"853a247e","aba67255"],"28290705":[2,4,"earth",4,"f75eb6c9","a1d03576"],"28912357":[2,4,"machine",4,"24382ca9","b9cb29cb"],"29515122":[3,5,null,5,"fff1b293","7b5647ae"],"29669359":[2,5,null,5,"d24ffcca","019b67fa"],"30741334":[3,8,null,8,"d7fa0457","9d05bbfb"],"31320433":[2,3,null,3,"d537c0a6","4afa71cc"],"31386180":[2,5,null,5,"538bee61","8054b4b1"],"31437713":[2,4,null,4,"e1fd7ee7","7bc59d60"],"31563350":[2,4,null,4,"1aedb9bb","159d894e"],"31801517":[2,8,null,8,"2e04b10a","c96a6923"],"32003338":[3,3,null,3,"5b8590a0","4547570d"],"32224143":[2,2,null,2,"a3b1a0e7","97fca44e"],"32446630":[4,3,"dark",3,"dd4a3899","484a932d"],"32559361":[3,10,null,10,"e105981b","e050224e"],"33776843":[3,9,null,9,"8d443492","1137e56b"],"34086406":[2,4,null,4,"e5391e30","67e1cc1b"],"36076683":[2,5,"water",5,"6edf7ab1","e63912e0"],"37057743":[2,3,"fire",3,"487e79b8","e3a2ac16"],"37926346":[2,4,null,4,"e5839abb","571589f8"],"38180759":[3,4,null,4,"971c61e0","7bf8ab10"],"38250531":[2,5,"zombie",5,"d80d7b01","8b556877"],"38273745":[3,4,null,4,"b902c618","43a8c308"],"38495396":[2,6,null,6,"db72fed4","5fe1724d"],"39139935":[2,5,null,5,"85fc8ab6","57e794e6"],"39272762":[3,8,null,8,"8f867d84","acbf7b20"],"39972129":[2,2,"beast",2,"aedce942","3e0e3c77"],"39987164":[3,4,null,4,"a1a5b7f9","f3a87729"],"40424929":[3,3,null,3,"a4849fc9","8aac5084"],"41147577":[3,7,null,7,"b42b7314","f418a9f1"],"41309158":[3,4,null,4,"cc16a551","f8315801"],"42421606":[2,4,null,4,"2de10aba","27de05f1"],"42752141":[2,4,"dinosaur",4,"070eaf72","583b56d4"],"44505297":[2,6,null,6,"d9007548","5798ce41"],"46772449":[2,4,null,4,"56ceadce","7d16dae3"],"46895036":[2,1,null,1,"9740fb91","a56900bd"],"47017574":[4,10,null,10,"1bdfb9b8","e638bdce"],"47506081":[2,3,null,3,"41565e11","9b1e8c67"],"47579719":[2,3,"light",3,"ec23262f","a1505c7d"],"47805931":[2,3,null,3,"c33d37f7","a9a9376d"],"48009503":[2,4,"warrior",4,"a4870c56","483bae35"],"48739166":[2,4,null,4,"bf7b78d3","c869ce2a"],"48928529":[3,1,null,1,"4fed764a","3f8ff48b"],"48995978":[3,8,null,8,"9840d83e","9b9f662a"],"49195710":[3,3,"dark",3,"59d22e9c","55f5620d"],"49202331":[3,11,null,11,"f6d553e9","7fbccabf"],"49221191":[4,4,"water",4,"fc67f08d","9ca56c0f"],"49456901":[4,5,null,5,"49663368","b37f222e"],"49678559":[3,4,"light",4,"b8c62252","fd51be36"],"50449881":[2,5,null,5,"55ba8360","82c442b0"],"50789693":[2,2,null,2,"68c4805e","e9024037"],"51735257":[2,4,null,4,"49d12e17","ad8ec77a"],"51960178":[2,4,"fairy",4,"544cca28","20460331"],"52558805":[2,3,null,3,"bd4d1f80","2ce43132"],"53244294":[3,4,null,4,"7b7e5781","bd50e211"],"54366836":[3,1,null,1,"693008e6","645a9967"],"54719828":[3,4,null,4,"5ce27110","da113380"],"55067058":[2,5,null,5,"9d9dd232","4bf044e2"],"55727845":[3,2,null,2,"3568f621","861129bf"],"55888045":[3,5,null,5,"8828e4cb","b78b5a3e"],"55935416":[3,1,null,1,"0497e495","56c56ef8"],"56051086":[3,2,"dark",2,"e8426489","99db8f73"],"56840427":[3,4,"light",4,"26dd1e7b","c4db043f"],"56910167":[2,10,null,10,"6d60b9ae","565ba2fa"],"57043117":[2,3,"rock",3,"2fc4a9d1","7387c59b"],"58058134":[2,1,null,1,"2bf1ce98","b97dceac"],"58069384":[2,5,"machine",5,"da2d509b","b4989c8c"],"59170782":[3,3,null,3,"5b4e4ecf","c6a4f8b6"],"59627393":[3,4,null,4,"01a835cf","6b3ff65f"],"60181553":[3,1,null,1,"6d496427","0aaeeaf6"],"60645181":[2,4,"warrior",4,"cbca0fd6","8b0275a3"],"60992364":[2,5,null,5,"520c5f04","149c1a74"],"61344030":[2,4,"light",4,"5a28f8cb","b259dc96"],"63746411":[2,4,null,4,"5a66a35e","0354af5b"],"64245689":[2,3,"earth",3,"51e7b2af","ace05525"],"64332231":[2,8,null,8,"84244306","7333ae23"],"64554883":[2,6,null,6,"9af5dab2","7c38339b"],"64689404":[2,6,null,6,"5a1e63a2","a1b558e7"],"65301952":[3,4,"spellcaster",4,"5e0093e0","d43a867d"],"65676461":[3,4,null,4,"02e1dade","badab88e"],"65884091":[2,4,"dark",4,"ea8ef8d9","59c2463e"],"66506689":[3,4,null,4,"05ea6ca2","23857532"],"66523544":[3,10,null,10,"726a7e2a","092f8f25"],"66970002":[3,5,null,5,"8f7faa9d","9069232c"],"67173574":[4,5,"light",5,"150f9285","cac25903"],"68396121":[3,9,null,9,"47c118e0","2d9e2067"],"68597372":[2,4,null,4,"66faa61d","d89e314e"],"68618157":[3,4,null,4,"f4f969a9","ed6bbbb9"],"68836428":[3,3,null,3,"0ee4fc2e","74b67cf5"],"69058960":[2,1,null,1,"789bf8fc","e289ff38"],"69069911":[2,4,null,4,"38fc4029","dd71293c"],"69170557":[3,9,null,9,"9f13fa80","c2d9c533"],"69610924":[2,3,null,3,"9453f090","4b257d96"],"69840739":[2,5,null,5,"4ca412f0","c0a29840"],"71068247":[2,3,"wind",3,"448ef9ef","72ed967b"],"72167543":[2,4,"spellcaster",4,"b09da763","7fdc777c"],"73289035":[2,4,"light",4,"5682254d","324163b0"],"73445448":[2,8,"dark",8,"1c2f5a5b","be05e084"],"73659078":[2,4,"water",4,"30f539a2","57077536"],"73964868":[2,5,"light",5,"0347e51a","0eaa2cce"],"74294676":[2,4,"dinosaur",4,"0491769c","a87cae62"],"74371660":[2,7,"water",7,"2c205695","da69a36e"],"74416224":[2,3,"water",3,"a79bf1fa","4d3ca939"],"74593218":[3,4,"warrior",4,"4c31b926","c753cf2b"],"75253697":[2,6,null,6,"277b4ff2","b1323eb9"],"75367227":[2,3,null,3,"c4197a35","2c6e0b77"],"75433814":[2,8,null,8,"67f95c95","834a40c0"],"75574498":[2,4,null,4,"daa52dd1","13588562"],"75620895":[3,4,null,4,"bc936147","c1cd9ab7"],"76067258":[2,4,"dark",4,"80289e9a","f1146207"],"76372778":[2,4,null,4,"643311bb","7a455ed0"],"76419637":[4,4,null,4,"794e79e4","93bc1b9d"],"76589815":[2,3,null,3,"1e93009b","513158c5"],"77205367":[4,3,"dark",3,"a42a9745","891a46b1"],"77334267":[2,5,null,5,"a368c31e","7c2cabae"],"77631175":[2,4,"warrior",4,"eda97b9a","3e015c0a"],"77799846":[2,8,"machine",8,"dbb20f0a","90e32907"],"78156759":[2,3,null,3,"0a5662d7","7718a681"],"80117527":[2,7,null,7,"f1211ecf","8f8db099"],"80764541":[2,4,null,4,"7642a90a","1103e5f7"],"81122844":[2,3,null,3,"fca0a015","9efc896b"],"81330115":[2,3,null,3,"7f3286e0","102567ae"],"82308875":[3,7,null,7,"1b3f8537","11e97a7c"],"82944432":[2,4,"warrior",4,"86c673a7","71734477"],"84013237":[2,4,null,4,"7168b640","2ca98caf"],"84124261":[2,1,null,1,"8c32c0ab","7688ea37"],"84401683":[2,3,"rock",3,"a997f0b1","328f65af"],"84417082":[3,4,null,4,"3edcc1d8","123c8648"],"85121942":[4,5,null,5,"0fda1774","eab8a822"],"85909450":[3,4,"wind",4,"a6731dc7","ed830271"],"86848580":[2,4,"winged beast",4,"fb1dbd92","75851147"],"87911394":[3,5,null,5,"1488f73e","c2e8f757"],"88120966":[2,8,null,8,"24329ed8","c3acc313"],"88177324":[2,8,null,8,"d80d8b00","4c0339c1"],"88754763":[4,9,null,9,"018f3b8c","8cdb66ce"],"88942504":[2,3,null,3,"982580c1","bcd97447"],"89516305":[3,8,null,8,"e909fadb","2586df5f"],"89642993":[2,1,null,1,"cc705ee3","6f90c48f"],"90726340":[2,4,null,4,"6a1c2ab8","abb09d73"],"91895091":[2,3,"earth",3,"1692999a","ee32de30"],"91949988":[2,7,null,7,"b97d2ff3","f3dfb191"],"92661479":[2,6,null,6,"a49ed74c","7e014d2d"],"92918648":[2,7,"spellcaster",7,"2817f6b1","7db7dd46"],"93568288":[2,4,null,4,"5681fe81","a87bdba6"],"93730230":[2,3,null,3,"47452e31","c5e9b71b"],"94119480":[2,5,null,5,"f8ac6249","3b831919"],"94380860":[2,4,null,4,"e962237b","02169942"],"95113856":[2,9,null,9,"8c8a54ca","a66ef276"],"95169481":[2,4,null,4,"000cadda","5299b9b7"],"95239444":[2,7,null,7,"c7d79669","007b4db3"],"95442074":[2,1,null,1,"c33141b9","078d856d"],"95992081":[2,3,null,3,"031ae2ec","96825716"],"96381979":[2,4,"beast-warrior",4,"28910bd2","395d1175"],"96864105":[3,6,null,6,"4ad02095","96e19047"],"97170107":[2,2,null,2,"6d820001","ea124072"],"97403510":[3,9,null,9,"ef021925","d24071b8"]};
+function xpRecipeText(value){
+ return String(value||'').normalize('NFKC').replace(/[“”]/g,'"').replace(/[\u200b\u200c\u200d\ufeff]/g,'').replace(/\\r\\n|\\n|\\r|<br\s*\/?\s*>|[\u2028\u2029]/gi,'\n').replace(/<\/?(?:a|span|b|strong|i|em)(?:\s+[^>]*)?>/gi,'').replace(/&nbsp;/gi,' ').trim();
+}
+function xpReferenceRecipe(boss,raw){
+ const row=XP_RECIPE_REFERENCE[Number(boss?.id)];
+ if(!row||!raw||!xpXyz(boss)||xpLevel(boss)!==row[3])return null;
+ const fingerprint=relicFingerprint(raw);
+ if(fingerprint!==row[4]&&fingerprint!==row[5])return null;
+ const [need,level,qualifier]=row,attrs=['dark','light','earth','water','fire','wind','divine'];
+ return {need,level,qualifier,accept:c=>!qualifier||(attrs.includes(qualifier)?String(c.attribute).toLowerCase()===qualifier:String(c.race).toLowerCase()===qualifier),source:'exact-catalog-fingerprint'};
+}
 function xpMaterials(boss){
- const line=String(boss.desc||'').split(/\r?\n/,1)[0].toLowerCase().trim();
+ const raw=xpRecipeText(boss.desc);
+ // Some adapters flatten the first material line; split only on an explicit
+ // printed effect opener, never an arbitrary substring of the recipe.
+ const line=raw.split(/\r\n|\r|\n/,1)[0].replace(/^(\d+\+?\s+Level\s+\d+\s+(?:(?:"[^"]+"|[A-Za-z-]+)\s+)?(?:Pendulum\s+)?monsters?)\s+(?=(?:Once per|You can|If |When |While |Must |Cannot |During |This card |Neither player|Both players))/i,'$1\n').split('\n',1)[0].toLowerCase().trim();
+ // A quoted family plus a card class is conjunctive. Require corroboration
+ // from native set codes on both sides, not just a word in a card name.
+ const typed=/^([2-5])(?:\+)? level (\d+) "([^"]+)" (pendulum )?monsters?$/.exec(line);
+ if(typed){
+  const [,count,level,family,pendulum]=typed;
+  let codes=(boss.data?.setcodes||[]).filter(n=>Number(n)>0);
+  // A named material family need not be the boss's own archetype. The
+  // public Galaxion recipe is corroborated by all 19 named Photon Main
+  // monsters in the 0.2.72/3.1.3 catalogue (native setcode 85).
+  if(!codes.length||!reqFamily(boss,family)){
+    const proof={40390147:{family:'photon',code:85,fingerprint:'6af96dd9'}}[Number(boss.id)];
+    if(!proof||proof.family!==family||relicFingerprint(raw)!==proof.fingerprint)return null;
+    codes=[proof.code];
+  }
+  const accept=c=>xpMain(c)&&(!pendulum||!!(xpType(c)&16777216))&&reqFamily(c,family)&&
+   (c.data?.setcodes||[]).some(n=>codes.some(code=>Number(code)===Number(n)));
+  return {need:Number(count),level:Number(level),qualifier:family,accept};
+ }
  const m=/^([2-5])(?:\+)? level (\d+) (?:([a-z -]+?) )?monsters?\s*$/.exec(line);
- if(!m)return null;
+ if(!m)return xpReferenceRecipe(boss,raw);
  const qualifier=m[3]?.replace(/-type$/,'')||null, attrs=['dark','light','earth','water','fire','wind','divine'];
  return {need:Number(m[1]),level:Number(m[2]),qualifier,accept:c=>!qualifier||(attrs.includes(qualifier)?String(c.attribute).toLowerCase()===qualifier:String(c.race).toLowerCase()===qualifier)};
 }
@@ -475,7 +962,13 @@ function xpPairRoute(boss,a,b){
   if(xpCopySummon(x,[x,y]).some(p=>p.id===y.id)&&xpLevel(y)===rank)return make('normal-hand-level-copy');
   const normal=xpNormalFamily(x,y);
   const family=xpSpecialFamily(x,[x,y]);
-  const familySelf=family?.partners.some(p=>p.id===y.id)&&xpNormal(y);
+  const familySelf=family&&xpFamily(y,family.family)&&xpNormal(y);
+  const emptyFirst=xpEmptyHandSpecial(y);
+  const levelsMatch=xpLevel(x)===rank&&xpLevel(y)===rank;
+  // Place y on an empty field first, then x either by its printed family
+  // condition or Normal Summon. Both can precede an available Xyz payoff.
+  if(levelsMatch&&emptyFirst&&family&&xpFamily(y,family.family)&&x.id!==y.id)return {...make('empty-field-family-special'),normalCost:0};
+  if(levelsMatch&&emptyFirst&&xpNormal(x)){const otherFamily=xpSpecialFamily(x,[x,y]);if(otherFamily&&xpFamily(y,otherFamily.family))return {...make('empty-field-family-special'),normalCost:0};return {...make('empty-field-normal'),normalCost:1};}
   const opponent=/if your opponent controls a monster and you control no monsters,? (?:you can )?special summon this card/.test(xpText(x))&&xpNormal(y);
   if(!normal&&!familySelf&&!opponent)continue;
   const levels=[xpLevel(a),xpLevel(b)];
@@ -492,15 +985,26 @@ function xpPairRoute(boss,a,b){
 }
 function xpPathsFor(boss,deck,context={}){
  const spec=xpMaterials(boss);if(!spec)return [];
- const body=deck.filter(xpMain).filter(spec.accept),unique=[...new Map(body.map(c=>[c.id,c])).values()],paths=[],seen=new Set();
+ const body=deck.filter(xpMain).filter(spec.accept).filter(c=>!/\bcannot be used as (?:an? )?xyz material[.!]/.test(xpText(c))),unique=[...new Map(body.map(c=>[c.id,c])).values()],paths=[],seen=new Set();
  if(spec.need===2)for(let i=0;i<unique.length;i++)for(let j=i;j<unique.length;j++){
   if(i===j&&body.filter(c=>c.id===unique[i].id).length<2)continue;
+  if(!smPairFits(unique[i],unique[j]))continue;
   const p=xpPairRoute(boss,unique[i],unique[j]);if(!p)continue;
   const key=p.method+':'+[...p.cards].sort((a,b)=>a-b).join(':');
   if(!seen.has(key)){seen.add(key);paths.push(p);}
  }
  const same=body.filter(c=>xpLevel(c)===spec.level);
- if(same.length>=spec.need)paths.push({method:'same-level-copies',rank:spec.level,cards:same.slice(0,spec.need).map(c=>c.id),conditional:true});
+ if(same.length>=spec.need){
+  for(let i=0;i<same.length;i++){
+   const group=[same[i]];
+   for(let j=i+1;j<same.length&&group.length<spec.need;j++)
+    if(group.every(c=>smPairFits(c,same[j])))group.push(same[j]);
+   if(group.length===spec.need){
+    paths.push({method:'same-level-copies',rank:spec.level,cards:group.map(c=>c.id),conditional:true});
+    break;
+   }
+  }
+ }
  // Printed alternate overlay methods use an already reachable selected Xyz.
  // One recursion only: never chain speculative overlay routes indefinitely.
  const overlay=/you can also xyz summon this card by using a "([^"]+)" xyz monster you control as material/.exec(xpText(boss));
@@ -520,7 +1024,10 @@ function xpRouteDensity(card,context){
  const plan=context.xyzPlan;if(!plan||!xpMain(card)||xpLevel(card)>4)return null;
  const current=context.deckCounts.get(card.id)||0,n=Math.max(context.planningMinimum,context.balance?.main+1||0),rows=[];
  for(const boss of new Map(plan.selected.map(c=>[c.id,c])).values()){
-  const routes=plan.main.filter(c=>c.id!==card.id).map(p=>({p,route:xpPairRoute(boss,card,p)})).filter(x=>x.route&&!x.route.opponent);
+  const routes=plan.main.filter(c=>c.id!==card.id).map(p=>({p,route:xpPairRoute(boss,card,p)})).filter(x=>x.route&&!x.route.opponent&&
+    // Generic bodies can be nominal materials but must not be rewarded as
+    // if they were the engine merely because a real self-extender exists.
+    (x.route.method!=='empty-field-normal'||xpEmptyHandSpecial(card)||familyOverlap(card,x.p)||familyOverlap(card,boss)||describes(card,x.p)||describes(x.p,card)||describes(boss,card)));
   if(!routes.length)continue;
   const partners=routes.map(x=>x.p.id),b=partners.length,from=xpOpeningPair(n,current,b),to=xpOpeningPair(n,current+1,b);
   const established=(plan.paths.find(x=>x.boss.id===boss.id)?.paths||[]).filter(p=>!p.opponent&&p.method!=='same-level-copies'&&p.method!=='alternate-overlay');
@@ -529,8 +1036,9 @@ function xpRouteDensity(card,context){
   // A scarce material that opens a whole distinct payoff is worth more than
   // another interchangeable Rank-4 extender. Report raw draw probability
   // separately from the priority weight; the latter is NOT a win rate.
-  const priority=(to-from)*(1+centrality*.85)*payoff;
-  if(to>from)rows.push({bossId:boss.id,boss:boss.name,rank:xpLevel(boss),partners:[...new Set(partners)],partnerCopies:b,from,to,delta:to-from,centrality,priority,method:routes[0].route.method});
+  const normalFree=routes.filter(x=>x.route.normalCost===0).length;
+  const priority=(to-from)*(1+centrality*.85)*payoff*(normalFree?1.12:1);
+  if(to>from)rows.push({bossId:boss.id,boss:boss.name,rank:xpLevel(boss),partners:[...new Set(partners)],partnerCopies:b,from,to,delta:to-from,centrality,priority,normalFreePartnerCopies:normalFree,method:routes.find(x=>x.route.normalCost===0)?.route.method||routes[0].route.method});
  }
  rows.sort((a,b)=>b.priority-a.priority||b.delta-a.delta||b.rank-a.rank||a.bossId-b.bossId);
  return rows[0]||null;
@@ -564,11 +1072,24 @@ function xyzRankUpRoutes(card,context){
  }
  return {routes};
 }
+function xpNormalRevivalLine(card,context){
+ if(!xpMain(card)||xpLevel(card)<5)return null;
+ const t=xpText(card),m=/^if you control (?:a|an) "([^"]+)" or "([^"]+)" monster, you can normal summon this card without tributing\. if summoned this way: target 1 "([^"]+)" in your (?:gy|graveyard)(?: \(if possible\))?;[^.]{0,200}special summon that target/.exec(t);
+ if(!m)return null;
+ const partners=context.deck.filter(c=>xpMain(c)&&c.id!==card.id&&(xpFamily(c,m[1])||xpFamily(c,m[2]))&&(xpNormal(c)||xpEmptyHandSpecial(c)));
+ const target=context.deck.find(c=>xpMain(c)&&xpName(c)===m[3]&&xpLevel(c)===xpLevel(card)&&c.id!==card.id&&!/cannot be special summoned/.test(xpText(c)));
+ if(!partners.length||!target)return null;
+ const legalPayoffs=context.deck.filter(xpXyz).concat(context.poolCards.filter(c=>xpXyz(c)&&!context.deckCounts.has(c.id)&&context.deck.filter(xpXyz).length<context.extraLimit&&cardCopyLimit(context,c)>0&&Number(context.marks[String(c.id)])!==-1));
+ const bosses=[...new Map(legalPayoffs.map(c=>[c.id,c])).values()].filter(c=>{const spec=xpMaterials(c);return spec?.need===2&&spec.level===xpLevel(card)&&spec.accept(card)&&spec.accept(target)&&smPairFits(card,target);});
+ const suppliers=context.deck.filter(c=>{const text=xpText(c);const m=/(?:^|\. )send 1 "([^"]+)" or "([^"]+)" monster you control to the gy to activate/.exec(text);return m&&(xpFamily(target,m[1])||xpFamily(target,m[2]));});
+ return bosses.length?{cardIds:[target.id,...partners.slice(0,5).map(c=>c.id)],payoffs:bosses.map(c=>c.id),target:target.name,supplierIds:suppliers.map(c=>c.id),premise:'Requires a controlled family monster, unused Normal Summon and exact target in own GY; not an opening pair'}:null;
+}
 function xyzAdjustment(card,context){
  const out={points:0,priority:0,evidence:[],warnings:[]},plan=context.xyzPlan,t=xpText(card);
  function add(code,points,role,details={}){out.points+=points;out.priority+=points;out.evidence.push({code,points,role,...details,conditional:true});}
  const rankup=xyzRankUpRoutes(card,context);
  if(rankup){const routes=rankup.routes;if(!routes.length)out.warnings.push({code:'xyz-missing-rankup-route'});else if(routes.some(r=>r.paths.length))add('xyz-rankup-route',15,'payoff',{routes:routes.slice(0,5)});else{add('xyz-rankup-route',6,'payoff',{routes:routes.slice(0,5)});out.warnings.push({code:'xyz-rankup-materials-unverified'});}return out;}
+ const normalRevival=xpNormalRevivalLine(card,context);if(normalRevival)add('xyz-conditional-normal-revival',normalRevival.supplierIds.length?8:5,'recover',normalRevival);
  if(!plan)return out;
  // Xyz recovery is conditional on prior successful summon and GY availability;
  // match an actual rank route instead of treating extra monsters as Main Deck.
@@ -618,7 +1139,41 @@ function xyzAdjustment(card,context){
 /* Effect prerequisites, separate from generic roles. Missing target is hard for
  * nonmonsters with a required named/typed target; monsters can remain fallback
  * bodies, never promoted as unsupported effects. */
+// Only a single-effect Spell/Trap with an explicit family tribute cost is
+// rejected. Unrecognized syntax, optional/secondary effects and opponent
+// resources never establish an absent mandatory cost.
+function mandatoryFamilyTribute(card,deck){
+ if(!(egType(card)&6))return null;
+ const t=egText(card).replace(/\.$/,'');
+ if(t.includes('. ')||/\byou can also\b/.test(t))return null;
+ const m=/^(?:(?:when|if) [^:;]{1,140}: )?(?:you can )?tribute 1 (?:face-up )?("[^"\n]+"(?: or "[^"\n]+")*) monster(?:, then target [^;]+)?; [^;]+$/.exec(t);
+ if(!m)return null;
+ const families=[...m[1].matchAll(/"([^"\n]+)"/g)].map(x=>x[1]);
+ if(deck.some(c=>egMain(c)&&families.some(f=>egFamily(c,f))))return null;
+ return {code:'structure-missing-family-tribute',hard:true,families,premise:'Required own family monster is absent from the selected deck'};
+}
+// Do not label a monster unplayable merely because one printed effect is
+// conditional. Only qualify its recommendation when the identified line is
+// dependent on missing simultaneous resources or very thin family density.
+function thinPrintedMonsterLine(card,context){
+ if(!egMain(card))return null;
+ const t=egText(card),others=context.deck.filter(c=>c.id!==card.id&&egMain(c));
+ const send=/(?:^|\. )once per turn(?:, during either player.s turn)?: you can send 1 "([^"\n]+)" monster and 1 "([^"\n]+)" card from your hand and\/or face-up from your field to the (?:gy|graveyard), then target [^;]+;/.exec(t);
+ if(send){
+  const a=context.deck.filter(c=>egMain(c)&&egFamily(c,send[1])),b=context.deck.filter(c=>egFamily(c,send[2]));
+  if(!a.some(x=>b.some(y=>x!==y)))return {code:'structure-thin-monster-line',premise:'Two distinct printed family resources are required',families:[send[1],send[2]]};
+ }
+ const flip=/^when this card is flipped face-up: you can special summon any number of "([^"\n]+)" monsters, except "([^"\n]+)", from your hand and\/or graveyard/.exec(t);
+ if(flip&&others.filter(c=>egFamily(c,flip[1])&&egName(c)!==flip[2]).length<2)return {code:'structure-thin-monster-line',premise:'Slow Flip recruiter has fewer than two distinct physical partner copies'};
+ const trap=/^once per turn: you can send 1 trap from your hand to the gy; special summon 1 level (\d+) or lower "([^"\n]+)" monster from your deck/.exec(t);
+ if(trap){
+  const targets=others.filter(c=>egFamily(c,trap[2])&&egLevel(c)>0&&egLevel(c)<=Number(trap[1])&&egCanSpecial(c));
+  if(targets.length<2||!context.deck.some(c=>egType(c)&4))return {code:'structure-thin-monster-line',premise:'Hand Trap-card cost and reliable selected recruit targets required'};
+ }
+ return null;
+}
 function structuralTargetGate(card,deck){
+ const mandatory=mandatoryFamilyTribute(card,deck);if(mandatory)return mandatory;
  const counted=deckRequirements(card,deck);if(counted.length)return counted[0];
  const text=xpText(card),others=deck.filter(c=>c.id!==card.id),mon=Boolean(xpType(card)&1);
  const clauses=text.split(/\.(?:\s+|$)/);
@@ -641,8 +1196,17 @@ const balText=c=>String(c?.desc||'').toLowerCase().replace(/\s+/g,' ');
 const balLevel=c=>Number(c?.level??c?.data?.level)||0;
 const balMonster=c=>Boolean(balType(c)&BAL_BITS.MONSTER);
 const balName=c=>String(c?.name||'').toLowerCase();
-const balNormal=c=>balMonster(c)&&!balExtra(c)&&!(balType(c)&BAL_BITS.RITUAL)&&balLevel(c)>0&&balLevel(c)<=4&&!/cannot be normal summoned|cannot be normal summoned\/set|must (?:first )?be special summoned/i.test(balText(c));
+const balNormal=c=>balMonster(c)&&!balExtra(c)&&!(balType(c)&BAL_BITS.RITUAL)&&balLevel(c)>0&&balLevel(c)<=4&&!/cannot be normal summoned|cannot be normal summoned\/set|cannot be summoned unless|must (?:first )?be special summoned/i.test(balText(c));
+// Each hypothetical deck gets its own immutable array. Reuse its profiles
+// across balance, response diversity and dead-slot checks, then let GC collect it.
+const profilesByDeck=new WeakMap();
 function balanceProfile(card,deck=[]){
+ let cache=profilesByDeck.get(deck);
+ if(!cache)profilesByDeck.set(deck,cache=new Map());
+ if(!cache.has(card))cache.set(card,computeBalanceProfile(card,deck));
+ return cache.get(card);
+}
+function computeBalanceProfile(card,deck=[]){
  const t=balText(card),type=balType(card),monster=balMonster(card),extra=balExtra(card),level=balLevel(card);
  const other=deck.filter(c=>c.id!==card.id&&!balExtra(c));
  // A tutor can provide a useful body only if the selected deck contains a plausible printed target.
@@ -654,6 +1218,7 @@ function balanceProfile(card,deck=[]){
  const directTutor=Boolean(typedSearch?.direct)||Boolean(type&BAL_BITS.SPELL)&&directSearch||tutor&&Boolean(type&BAL_BITS.SPELL)&&/^add (?:1|one)/.test(t);
  const selfSpecial=/if you control no (?:monsters|cards)[,:]? (?:you can )?special summon this card/.test(t)&&!/(?:cannot|except) special summon/.test(t);
  const nominalAccess=typedAccess||directAccess||balNormal(card)&&/special summon[^.]{0,150}from your (?:hand or deck|deck)/.test(t)&&other.some(c=>t.includes('"'+balName(c)+'"'));
+ const emptyHandBody=xpEmptyHandSpecial(card)&&((Number(card.atk??card.data?.attack)||0)>=1400||(Number(card.defense??card.data?.defense)||0)>=1700);
  const normalBody=balNormal(card)&&(Number(card.atk??card.data?.attack)>=1400||Number(card.defense??card.data?.defense)>=1700||tutor||selfSpecial||typedAccess||directAccess||directSearch);
  const xyzReady=()=>deck.some(c=>(balType(c)&BAL_BITS.XYZ)&&xpPathsFor(c,deck).length);
  const xyzResponse=/when (?:your|an) opponent activates a monster effect: detach 1 xyz material from a monster you control; negate the activation/.test(t)&&xyzReady();
@@ -664,11 +1229,11 @@ function balanceProfile(card,deck=[]){
  const genericDraw=Boolean(type&BAL_BITS.SPELL)&&/^(?:draw (?:2|two) cards\.?$|draw 3 cards,? then discard 2 cards)/.test(t);
  const limitedRevive=/target(?:ing)? 1 level (\d+) or lower monster in your (?:graveyard|gy)[;,:] special summon (?:it|that target)/.exec(t);
  const genericRecovery=Boolean(type&(BAL_BITS.SPELL|BAL_BITS.TRAP))&&(Boolean(limitedRevive&&other.filter(c=>balMonster(c)&&balLevel(c)>0&&balLevel(c)<=Number(limitedRevive[1])).length>=2)||/target(?:ing)? 1 monster in (?:your|either) (?:graveyard|gy); special summon (?:it|that target)|select 1 monster from (?:your|either) (?:graveyard|gy).{0,80}special summon/.test(t)&&other.filter(balMonster).length>=4);
- const high=monster&&!extra&&(level>=5||Boolean(type&BAL_BITS.RITUAL)||/cannot be normal summoned|must (?:first )?be special summoned/.test(t));
+ const high=monster&&!extra&&!xpEmptyHandSpecial(card)&&(level>=5||Boolean(type&BAL_BITS.RITUAL)||/cannot be normal summoned|must (?:first )?be special summoned/.test(t));
  const namedAccess=high&&(other.some(c=>/special summon/.test(balText(c))&&balText(c).includes('"'+balName(card)+'"'))||incomingEffects(card,deck).some(e=>e.kind==='summon'&&e.zone.includes('deck')&&e.independent));
  const equip=Boolean(type&BAL_BITS.EQUIP);
  const impossible=Boolean(responseGate?.hard);
- return {main:!extra,monster,tuner:monster&&Boolean(type&BAL_BITS.TUNER),normalBody,nominalAccess:!impossible&&nominalAccess,search:!impossible&&(tutor||Boolean(typedSearch)||directSearch),directTutor:!impossible&&directTutor,interaction:!impossible&&(xyzResponse||genericRemoval||responseGate?.kind==='conditional'||(!responseGate&&Boolean(hasFit('resource-typed-response')))),draw:!impossible&&genericDraw,recovery:!impossible&&(xyzRecovery||genericRecovery||Boolean(typedRecovery&&!typedRecovery.destructive&&typedRecovery.targetCount>=2)),high,namedAccess,equip,dependent:!extra&&(impossible||(high&&!namedAccess)||equip||(!monster&&/\b(?:fusion|ritual) summon\b/.test(t)))};
+ return {main:!extra,monster,tuner:monster&&Boolean(type&BAL_BITS.TUNER),normalBody,emptyHandBody,openingBody:normalBody||emptyHandBody,nominalAccess:!impossible&&nominalAccess,search:!impossible&&(tutor||Boolean(typedSearch)||directSearch),directTutor:!impossible&&directTutor,interaction:!impossible&&(xyzResponse||genericRemoval||responseGate?.kind==='conditional'||(!responseGate&&Boolean(hasFit('resource-typed-response')))),draw:!impossible&&genericDraw,recovery:!impossible&&(xyzRecovery||genericRecovery||Boolean(typedRecovery&&!typedRecovery.destructive&&typedRecovery.targetCount>=2)),high,namedAccess,equip,dependent:!extra&&(impossible||(high&&!namedAccess)||equip||(!monster&&/\b(?:fusion|ritual) summon\b/.test(t)))};
 }
 function openingMiss(n,k,draw=5){if(!n||!k)return 1;let p=1;for(let i=0;i<Math.min(n,draw);i++){if(n-k-i<=0)return 0;p*=(n-k-i)/(n-i);}return p;}
 function balanceMinimum(run,character){
@@ -690,17 +1255,17 @@ function balanceSnapshot(context){
  const active=pool.length>=12||main.length>=10,n=main.length,target=Math.max(n,context.planningMinimum||20);
  const ps=main.map(c=>balanceProfile(c,context.deck)),count=k=>ps.filter(p=>p[k]).length;
  const tuners=count('tuner'),nonTuners=ps.filter(p=>p.monster&&!p.tuner).length;
- const bodies=count('normalBody'),interaction=count('interaction'),draw=count('draw'),recovery=count('recovery'),search=count('search'),directTutor=count('directTutor'),nominalAccess=count('nominalAccess'),dependent=count('dependent'),high=count('high'),equip=count('equip');
+ const bodies=count('openingBody'),normalBodies=count('normalBody'),interaction=count('interaction'),draw=count('draw'),recovery=count('recovery'),search=count('search'),directTutor=count('directTutor'),nominalAccess=count('nominalAccess'),dependent=count('dependent'),high=count('high'),equip=count('equip');
  const bodyGoal=Math.ceil(target*.40)-Math.min(Math.floor(target*.10),nominalAccess),interactionGoal=Math.max(2,Math.ceil(target*(context.synchroPlan?.sync?.length&&target>=30 ? .20 : .12)));
- return {active,main:n,planningMinimum:context.planningMinimum||20,monsters:count('monster'),tuners,nonTuners,bodies,bodyGoal,interaction,interactionGoal,draw,recovery,search,directTutor,nominalAccess,dependent,high,equip,
+ return {active,main:n,planningMinimum:context.planningMinimum||20,monsters:count('monster'),tuners,nonTuners,bodies,normalBodies,bodyGoal,interaction,interactionGoal,draw,recovery,search,directTutor,nominalAccess,dependent,high,equip,
   bodyGap:Math.max(0,bodyGoal-bodies),interactionGap:Math.max(0,interactionGoal-interaction),openingNoBody:n>=5?openingMiss(n,bodies):null,
-  evidenceKind:'static-hypothesis',model:'normal-playable body access proxy, not a brick or win-rate model'};
+  evidenceKind:'static-hypothesis',model:'Independent opening body access (Normal or empty-field hand Special Summon), not a brick or win-rate model'};
 }
 function balanceAdjustment(card,context){
  const b=context.balance;if(!b?.active||balExtra(card))return {points:0,evidence:[],warnings:[],priority:0};
  const p=balanceProfile(card,context.deck),evidence=[],warnings=[];let points=0,priority=0;
  const add=(code,value)=>{points+=value;priority+=value;evidence.push({code,points:value});};
- if(p.normalBody&&b.bodyGap>0)add('balance-body',b.bodies<Math.ceil(Math.max(1,b.main)*.33)?7:5);
+ if(p.openingBody&&b.bodyGap>0)add('balance-body',b.bodies<Math.ceil(Math.max(1,b.main)*.33)?7:5);
  if(p.interaction&&b.interactionGap>0)add('balance-interaction',(context.synchroPlan&&b.main>=Math.floor(b.planningMinimum*.45)?9:5)+(p.monster&&p.tuner&&context.synchroPlan&&b.tuners<Math.ceil(b.planningMinimum*.25)?3:0));
  if(p.directTutor&&b.directTutor<Math.max(2,Math.floor(b.planningMinimum/12)))add('balance-direct-access',context.synchroPlan?12:5);
  if(p.search&&b.search<Math.max(1,Math.floor(b.main/15)))add('balance-search',5);
@@ -750,18 +1315,112 @@ function profiles(context){
  for(const card of context.poolCards)map.set(card.id,balanceProfile(card,context.deck));
  context.quantityProfiles=map;return map;
 }
+/* Direct, printed hand/field Fusion activators are an engine slot, not generic
+ * one-copy dependent support. Restrict proof to selected Extra targets and
+ * physical selected materials. This is a material-density heuristic, never
+ * a guarantee of summoning or a win-rate estimate. */
+function qFusionActivation(card){
+ if(!(qType(card)&2))return null;
+ const text=qText(card).replace(/[“”]/g,'"').trim();
+ const m=/^fusion summon 1(?: "([^"]+)")? fusion monster from your extra deck,? using monsters from your hand or (?:your (?:side of the )?)?field as fusion materials?\./.exec(text);
+ if(m)return {family:m[1]||null,recursive:/if this card is in your (?:gy|graveyard):.{0,150}add this card to your hand/.test(text)};
+ if(/^while this card is on the field: the turn player can fusion summon 1 fusion monster from their extra deck,? by banishing fusion materials listed on it from their hand or field\./.test(text))return {family:null,recursive:false,persistent:true,symmetric:true};
+ return null;
+}
+// Method witnesses accept only explicit activation clauses and recognized
+// target predicates. GY-only, banishing, opponent materials and unparsed
+// costs require separate deployment evidence and are not promoted here.
+function qFusionRouteActivation(card){
+ if(!(qType(card)&2))return null;
+ const direct=qFusionActivation(card);
+ if(direct)return {accept:boss=>!direct.family||reqFamily(boss,direct.family)};
+ const text=qText(card).replace(/[“”]/g,'"').trim()
+  .replace(/^\(this card is always treated as "[^"]+"\.\)\s*/, '')
+  .replace(/^during your main phase: you can /,'');
+ const m=/^fusion summon 1 (?:(.+?) )?fusion monster from your extra deck,? using monsters (?:from your hand(?: or (?:your )?field)?|you control) as (?:fusion )?materials?\./.exec(text);
+ if(!m)return null;
+ const qualifier=m[1];
+ const p=qualifier&&materialPredicate(qualifier+' monster');
+ if(qualifier&&!p)return null;
+ return {accept:boss=>!p||p.accept(boss)};
+}
+function qFusionPayoffOwned(card,context){
+ const a=qFusionActivation(card);if(!a)return null;
+ if(context.extraLimit<=0||context.expedition?.goal==='noextra')return false;
+ const extraCount=context.deck.filter(isExtra).length;
+ // A known recipe with no possible material set in the legal PHYSICAL pool
+ // is not a potential payoff. Unknown recipe text remains unverified, not
+ // decisively impossible. This prevents a dead Fusion spell from leaking into
+ // limited-pool fallback just because an unrelated Fusion was acquired.
+ const bodies=context.poolCards.filter(c=>smMonster(c)&&Number(context.marks[String(c.id)])!==-1&&!/cannot be used as (?:a )?fusion material|cannot be used as material for (?:a )?fusion summon/.test(qText(c))).flatMap(c=>Array.from({length:Math.min(5,context.ownedCounts.get(c.id)||0,cardCopyLimit(context,c))},()=>c));
+ return context.poolCards.some(b=>{
+  if(!(qType(b)&64)||a.family&&!reqFamily(b,a.family)||Number(context.marks[String(b.id)])===-1||cardCopyLimit(context,b)<=0||(!context.deckCounts.has(b.id)&&extraCount>=context.extraLimit))return false;
+  const t=smText(b);
+  if(/must (?:first )?be special summoned[^.]{0,180}(?:by sending|by banishing|by shuffling|by tributing|by returning)/.test(t))return false;
+  const slots=parseSlots(b);if(!slots)return true;
+  const strict=/fusion summon of this card can only be done with the above|must use the above fusion materials|must be fusion summoned with the above/i.test(t);
+  return Boolean(assignSlots(slots,bodies,!strict));
+ });
+}
+function qFusionDensity(card,context){
+ const activation=qFusionActivation(card);if(!activation)return null;
+ const accepts=boss=>!activation.family||reqFamily(boss,activation.family);
+ const bosses=context.deck.filter(c=>(qType(c)&64)&&accepts(c)&&parseSlots(c)&&!/must (?:first )?be special summoned[^.]{0,180}(?:by sending|by banishing|by shuffling|by tributing|by returning)/.test(qText(c)));
+ if(!bosses.length)return null;
+ const uniqueBosses=[...new Map(bosses.map(c=>[c.id,c])).values()].map(boss=>({boss,slots:parseSlots(boss)}));
+ const bodies=context.deck.filter(c=>(qType(c)&1)&&!(qType(c)&Q_EXTRA)&&!/cannot be used as (?:a )?fusion material|cannot be used as material for (?:a )?fusion summon/.test(qText(c)));
+ const remaining=[...bodies];
+ // Reuse the printed material matcher, including strict exact-name rules.
+ // Remove each matched physical material before checking another set. A boss
+ // can be the target of several alternative sets; that does not imply several
+ // actual summons if only one Extra copy is selected.
+ const routes=[];
+ for(let i=0;i<3;i++){
+  const match=uniqueBosses.map(({boss,slots})=>{
+   // Preserve bodies accepted by several slots for the scarcer requirements.
+   // e.g. Gem-Knight Garnet is exact material and generic Gem-Knight;
+   // a Tourmaline only fits the latter, so spend it there first.
+   const flexibility=c=>slots.filter(s=>s.accept(c)).length;
+   const ordered=[...remaining].sort((a,b)=>flexibility(a)-flexibility(b)||a.id-b.id);
+   return {boss,hint:fusionHint(boss,[...ordered,card],context)};
+  })
+   .filter(x=>x.hint.code==='materials-proxy'&&x.hint.materials.length>=2)
+   .sort((a,b)=>a.hint.materials.length-b.hint.materials.length||a.boss.id-b.boss.id)[0];
+  if(!match)break;
+  for(const id of match.hint.materials){const n=remaining.findIndex(c=>c.id===id);if(n>=0)remaining.splice(n,1);}
+  routes.push({bossId:match.boss.id,materialIds:match.hint.materials});
+ }
+ if(!routes.length)return null;
+ const reachableBosses=uniqueBosses.map(x=>x.boss).filter(boss=>fusionHint(boss,[...bodies,card],context).code==='materials-proxy');
+ const alternateCopies=context.deck.filter(c=>c.id!==card.id).filter(c=>{const a=qFusionActivation(c);return a&&reachableBosses.some(boss=>!a.family||reqFamily(boss,a.family));}).length;
+ // A known direct named tutor can cover one slot. Conditional retrieval,
+ // recovery and substitute activations are intentionally not treated as
+ // guaranteed opening copies. A single physical Fusion pair is not enough
+ // evidence to multiply an already conditional support card.
+ const name=String(card.name||'').toLowerCase();
+ const tutorCopies=context.deck.filter(c=>c.id!==card.id&&qText(c).trim()===`add 1 "${name}" from your deck to your hand.`).length;
+ const n=context.planningMinimum||20;
+ let desired=routes.length>=2?2:1;
+ if(routes.length>=3&&n>=30)desired=3;
+ if(activation.recursive)desired=Math.min(desired,2);
+ if(activation.persistent)desired=1;
+ const target=Math.max(1,desired-alternateCopies-Math.min(1,tutorCopies));
+ return {target,desired,materialSets:routes.length,payoffCopies:bosses.filter(b=>reachableBosses.some(x=>x.id===b.id)).length,alternateCopies,tutorCopies,routes};
+}
 function quantities(card,context,line){
  const owned=context.ownedCounts.get(card.id)||0,selected=context.deckCounts.get(card.id)||0,limit=cardCopyLimit(context,card);
  if(!owned||!context.balance?.active||limit<=0)return null;
  const n=context.planningMinimum||20,b=context.balance,ps=profiles(context),p=ps.get(card.id)||balanceProfile(card,context.deck);
- const signature=context.signature.some(c=>c.id===card.id),extender=line?.evidence?.some(e=>['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-access','xyz-family-extender','xyz-level-copy-starter','xyz-level-adjustment','xyz-open-field-extender','xyz-family-search','xyz-restart'].includes(e.code));
+ const signature=context.signature.some(c=>c.id===card.id),extender=line?.evidence?.some(e=>['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-access','synchro-token-payoff','xyz-family-extender','xyz-level-copy-starter','xyz-level-adjustment','xyz-open-field-extender','xyz-family-search','xyz-restart'].includes(e.code));
  const free=(id)=>Number(context.marks[String(id)])!==-1&&(context.ownedCounts.get(id)||0)>(context.deckCounts.get(id)||0)&&!context.deckCounts.has(id)&&cardCopyLimit(context,context.index.get(id))>0;
  let target=1,reason='copy-flex';
+ const fusion=qFusionDensity(card,context);
  const xyzStarter=line?.evidence?.find(e=>e.code==='xyz-level-copy-starter'&&new Set(e.cardIds||[]).size>=4);
  const density=line?.evidence?.find(e=>e.code==='xyz-route-density'&&e.route?.delta>=.025&&e.partnerCopies>=3);
  const restart=line?.evidence?.find(e=>e.code==='xyz-family-grave-recovery');
  if(qType(card)&Q_EXTRA){
    target=signature&&n>=30?2:1;reason='copy-payoff';
+ }else if(fusion){target=fusion.target;reason='copy-fusion-access';
  }else if(density){target=3;reason='copy-access';
  }else if(restart){target=2;reason='copy-support';
  }else if(xyzStarter){target=Math.max(2,Math.min(3,Math.ceil(n/10)));reason='copy-access';
@@ -787,8 +1446,10 @@ function quantities(card,context,line){
  // A printed once-per-turn limiter discourages excess copies of conditional support, without
  // suppressing multiple copies of a genuine starter/tutor.
  if(!signature&&!p.directTutor&&!p.nominalAccess&&!extender&&/you can only use (?:this|1).*once per turn/.test(qText(card)))target=Math.min(target,2);
- target=Math.max(0,Math.min(target,owned,limit));
- return {target,selected,owned,remaining:Math.max(0,target-selected),reason,evidenceKind:'static-hypothesis'};
+ const sameName=Number(card.data?.alias)||card.id;
+ const otherSelected=fusion?context.deck.filter(c=>c.id!==card.id&&(Number(c.data?.alias)||c.id)===sameName).length:0;
+ target=Math.max(0,Math.min(target,owned,Math.max(0,limit-otherSelected)));
+ return {target,selected,owned,remaining:Math.max(0,target-selected),reason,...(fusion?{fusion,...(otherSelected?{sharedNameCopies:otherSelected}: {})}:{}),evidenceKind:'static-hypothesis'};
 }
 
 /* Live, read-only deckbuilding guidance. Printed structural hypotheses, never a duel solver. */
@@ -806,10 +1467,36 @@ function synchroIntent(context){
  const focus=sync.some(c=>context.ownedCounts.has(c.id))&&(context.deck.some(c=>planType(c)&8192)||context.signature.some(c=>(planType(c)&8192)&&context.ownedCounts.has(c.id))||main.filter(c=>planTuner(c)&&!/during your opponent.s main phase.*negate the effects/.test(planText(c))).length>=2);
  return focus?{main,sync,tuners:main.filter(planTuner),nonTuners:main.filter(c=>!planTuner(c))}:null;
 }
+function reachablePairBosses(tuner,body,context){
+ const s=context.synchroPlan;if(!s)return [];
+ const selectedExtra=context.deck.filter(planExtra).length;
+ return s.sync.filter(b=>context.ownedCounts.has(b.id)&&Number(context.marks[String(b.id)])!==-1&&cardCopyLimit(context,b)>0&&(context.deckCounts.has(b.id)||selectedExtra<context.extraLimit)&&directSynchroHint(b,[tuner,body]).code==='materials-proxy');
+}
+function synchroTokenPayoff(card,context){
+ // Explicit, unrestricted sent-to-GY trigger; tokens are hypothetical
+ // field resources only, never extra physical copies in the draw model.
+ const t=planText(card),m=/(?:if|when) this card is sent to (?:the |your )?(?:gy|graveyard): (?:you can )?special summon ([1-5]) "([^"]+ tokens?)" \(([a-z-]+)-type\/([a-z]+)\/level (\d+)\/atk [\d?]+\/def [\d?]+\)/.exec(t);
+ if(!m||/when this card is sent to (?:the |your )?(?:gy|graveyard): you can/.test(t)||/tokens? cannot be used as (?:a )?synchro materials?/.test(t))return null;
+ const n=Number(m[1]),level=Number(m[5]),token={name:m[2],race:m[3],attribute:m[4],level,data:{type:17,level}},s=context.synchroPlan;
+ if(!s||!level)return null;
+ const paths=[];
+ for(const tuner of planUnique(s.tuners))for(const boss of s.sync){
+  if(!context.ownedCounts.has(boss.id)||Number(context.marks[String(boss.id)])===-1||cardCopyLimit(context,boss)<=0||!context.deckCounts.has(boss.id)&&context.deck.filter(planExtra).length>=context.extraLimit)continue;
+  const slots=parseSlots(boss);if(!slots||slots.length!==2||slots[0].count!==1||!slots[0].accept(tuner)||!slots[1].accept(token))continue;
+  const needed=(smLevel(boss)-smMaterialLevel(tuner,boss))/level;
+  if(Number.isInteger(needed)&&needed>=slots[1].count&&needed<=n&&(slots[1].variable||needed===slots[1].count)&&smLockFits(tuner,boss))paths.push({bossId:boss.id,tunerId:tuner.id,count:needed});
+ }
+ if(!paths.length)return null;
+ const source=planUnique(context.deck.filter(c=>c.id!==card.id&&/send (?:1 card from your hand|the top [1-9] cards? of your deck|1 monster from your deck) to (?:the |your )?(?:gy|graveyard)|discard 1 card|tribute 1 monster|destroy all monsters on the field/.test(planText(c))));
+ const asMaterial=s.tuners.some(tuner=>reachablePairBosses(tuner,card,context).length);
+ if(!source.length&&!asMaterial)return null;
+ return {code:'synchro-token-payoff',role:'extend',points:source.length?9:6,cardIds:planUnique(s.tuners.filter(t=>paths.some(p=>p.tunerId===t.id))).map(c=>c.id),bossIds:[...new Set(paths.map(p=>p.bossId))],setupIds:source.map(c=>c.id),paths,premise:'GY trigger produces non-Tuner Tokens; field/zone placement and timing remain conditional; not an opening combo',conditional:true};
+}
 function synchroRole(card,context){
  const s=context.synchroPlan;if(!s||!planMonster(card)||planTuner(card))return null;
  const t=planText(card),level=planLevel(card);
  const tunerReady=s.tuners.length>0;
+ const tokens=synchroTokenPayoff(card,context);if(tokens)return tokens;
  // Distinguish hand access, GY access and normal summon. A material that can be summoned without
  // using another Normal is valuable; conditions remain evidence, not a legality assertion.
  const self=/special summon this card/.test(t);
@@ -823,13 +1510,108 @@ function synchroRole(card,context){
  if(revivalGate&&revivers.length)return {code:'synchro-revival-extender',points:10,cardIds:revivers.slice(0,3).map(c=>c.id),premise:'GY Special Summon'};
  if(normalGate&&tunerReady)return {code:'synchro-normal-extender',points:8,cardIds:s.tuners.slice(0,3).map(c=>c.id),premise:'Normal Summon this turn'};
  if(self&&tunerReady&&/if you control a "[^"]+" monster/.test(t)&&context.deck.some(c=>t.includes('"'+planName(c).split(' ')[0]+'"')))return {code:'synchro-family-extender',points:6,cardIds:s.tuners.slice(0,3).map(c=>c.id),premise:'Printed family on field'};
- if(cap.length&&level>0&&(/special summon this card|if this card is sent to the (?:gy|graveyard)|when this card is sent to the (?:gy|graveyard)/.test(t)))return {code:'synchro-revival-material',points:3,cardIds:cap.slice(0,3).map(c=>c.id),premise:'Eligible Level in GY'};
+ const paths=cap.flatMap(tuner=>reachablePairBosses(tuner,card,context).map(boss=>({bossId:boss.id,tunerId:tuner.id})));
+ if(paths.length)return {code:'synchro-revival-material',role:'extend',points:6,cardIds:[...new Set(paths.map(p=>p.tunerId))],bossIds:[...new Set(paths.map(p=>p.bossId))],premise:'Selected Tuner can revive this eligible Level from GY; effects may be negated, material use remains possible',conditional:true};
  return null;
 }
 function coreTuner(card){
  if(!planMonster(card)||!planTuner(card))return false;
  const t=planText(card);
  return /if this card is in your (?:gy|graveyard).{0,180}special summon this card|when this card is normal summoned.{0,160}special summon (?:that target|it)|if only your opponent controls a monster.{0,80}special summon this card/.test(t);
+}
+// Nominal resource graph: selected typed senders and compatible GY resources.
+function gyResourceKind(card){
+ const t=egText(card);
+ if(/(?:if|when) this card is sent to (?:the |your )?(?:gy|graveyard): special summon [1-5] "[^"]+ tokens?"/.test(t))return 'token-material';
+ if(/if this card is in your (?:gy|graveyard):.{0,80}special summon this card/.test(t))return 'self-revival';
+ if(/(?:if|when) this card is sent to (?:the |your )?(?:gy|graveyard): (?:you can )?add 1/.test(t))return 'gy-search';
+ return null;
+}
+function gySendPairs(deck){
+ const cards=egUnique(deck), out=[];
+ for(const provider of cards)for(const edge of effectEdges(provider).filter(e=>e.kind==='send')){
+  const independent=edge.independent||egNormal(provider)&&/(?:if|when) this card is summoned: (?:you can )?$/.test(edge.activationClause||'');
+  if(!independent)continue;
+  for(const target of effectTargets(provider,cards,edge)){
+   const cause=cardSemanticSendCause(provider,edge);
+   const kind=cardSemanticGyKind(target,{source:'deck',cause,deck})||gyResourceKind(target);if(!kind)continue;
+   if(kind==='self-revival'&&/must control a tuner|while you control a tuner/.test(egText(target))&&!cards.some(c=>egMain(c)&&Boolean(egType(c)&4096)))continue;
+   if(kind==='gy-search'&&!effectEdges(target).some(e=>e.kind==='search'&&effectTargets(target,cards,e).length))continue;
+   out.push({providerId:provider.id,targetId:target.id,kind,source:'typed-deck-send'});
+  }
+ }
+ return out;
+}
+function gyBanishCostWarning(card,context){
+ const m=/must first be special summoned \(from your hand\) by banishing 1 (dark|light|earth|water|fire|wind|divine) and 1 (dark|light|earth|water|fire|wind|divine) monster from your (?:gy|graveyard)/.exec(egText(card));
+ if(!m)return null;
+ const attrs=[m[1],m[2]],main=context.deck.filter(c=>egMain(c)&&c.id!==card.id),missing=attrs.filter(a=>!main.some(c=>egAttr(c)===a));
+ if(missing.length){
+  const unavailable=missing.some(a=>!context.poolCards.some(c=>egMain(c)&&c.id!==card.id&&egAttr(c)===a&&cardCopyLimit(context,c)>0&&Number(context.marks[String(c.id)])!==-1));
+  return {code:'gy-cost-material-missing',hard:unavailable,missing,conditional:!unavailable,premise:'Printed banish cost: selected material attributes absent; GY availability remains conditional'};
+ }
+ const contested=attrs.filter(a=>{const candidates=main.filter(c=>egAttr(c)===a);return candidates.length>0&&candidates.length<=2&&candidates.every(c=>gyResourceKind(c)||/send this card from your hand to (?:the |your )?(?:gy|graveyard).{0,180}negate/.test(egText(c)));});
+ return contested.length?{code:'gy-cost-competes-with-engine',attributes:contested,conditional:true,premise:'Required banishable attribute has scarce selected GY resources or interaction; banish may compete with recovery'}:null;
+}
+// Extend a typed GY self-revival resource to printed two-material Extra
+// endpoints using physical selected copies. This is intentionally a *nominal*
+// recipe, not a simultaneous board: e.g. returning a controlled card as the
+// revival cost may remove a material, and a Fusion spell can require hand/field.
+function gyMaterialEndpoints(paths,deck,context){
+ if(context.extraLimit<=0||context.expedition?.goal==='noextra')return [];
+ const main=deck.filter(c=>!isExtra(c)),physical=main.filter(egMain),spells=main.filter(c=>qFusionActivation(c)),selectedExtra=deck.filter(isExtra).length;
+ const bosses=context.poolCards.filter(b=>Boolean(cardType(b)&(BITS.SYNCHRO|BITS.XYZ|BITS.FUSION))&&cardCopyLimit(context,b)>0&&Number(context.marks[String(b.id)])!==-1&&(context.deckCounts.has(b.id)||selectedExtra<context.extraLimit));
+ const out=[];
+ for(const path of paths.filter(p=>p.kind==='self-revival')){
+  const at=physical.findIndex(c=>c.id===path.targetId);if(at<0)continue;const target=physical[at];
+  for(const partner of egUnique(physical.filter((_,i)=>i!==at)))for(const boss of bosses){
+   const type=cardType(boss),method=type&BITS.SYNCHRO?'Synchro':type&BITS.XYZ?'Xyz':'Fusion';
+   const pair=[target,partner],h=type&BITS.SYNCHRO?directSynchroHint(boss,pair):materialHint(boss,type&BITS.FUSION?[...pair,...spells]:pair,context);
+   if(h?.code!=='materials-proxy'||!h.materials?.includes(target.id)||!h.materials?.includes(partner.id)||h.materials.length!==2)continue;
+   out.push({providerId:path.providerId,targetId:path.targetId,partnerId:partner.id,bossId:boss.id,method,route:h.route||null,selectedPayoff:context.deckCounts.has(boss.id),selectedMaterialCopies:pair.every(c=>context.deckCounts.has(c.id))&&(target.id!==partner.id||(context.deckCounts.get(target.id)||0)>=2),conditional:true});
+  }
+ }
+ return [...new Map(out.map(x=>[[x.providerId,x.targetId,x.partnerId,x.bossId].join(':'),x])).values()];
+}
+function gyFlowEvidence(card,context){
+ const deck=context.deckCounts.has(card.id)?context.deck:[...context.deck,card];
+ const paths=gySendPairs(deck).filter(p=>p.providerId===card.id||p.targetId===card.id);
+ if(!paths.length)return null;
+ const endpoints=gyMaterialEndpoints(paths,deck,context).sort((a,b)=>Number(b.selectedPayoff)-Number(a.selectedPayoff)||a.bossId-b.bossId).slice(0,12);
+ return {code:'engine-typed-gy-cycle',role:'extend',points:Math.min(7,4+paths.length),cardIds:[...new Set(paths.flatMap(p=>[p.providerId,p.targetId]).filter(id=>id!==card.id))],paths,endpoints,premise:'Printed Deck-to-GY target and conditional GY followup; nominal Extra material endpoints do not guarantee simultaneous placement, available cost or legal sequence',conditional:true};
+}
+const qualityMemo=new WeakMap();
+const gyEndpointMemo=new WeakMap();
+function selectedGyEndpointMethods(context){if(!gyEndpointMemo.has(context)){const paths=gySendPairs(context.deck);gyEndpointMemo.set(context,new Set(gyMaterialEndpoints(paths,context.deck,context).filter(x=>x.selectedPayoff&&x.selectedMaterialCopies).map(x=>x.method)));}return gyEndpointMemo.get(context);}
+function materialQuality(context){
+ if(qualityMemo.has(context))return qualityMemo.get(context);
+ const main=context.deck.filter(c=>!planExtra(c)),monsters=main.filter(planMonster),count=evCounts(main.map(c=>c.id)),tuners=monsters.filter(planTuner),nonTuners=monsters.filter(c=>!planTuner(c));
+ const n=main.length,pairedTypes=n>=5?Math.max(0,1-openingMiss(n,tuners.length)-openingMiss(n,nonTuners.length)+openingMiss(n,tuners.length+nonTuners.length)):null;
+ const tunerOnly=n>=5?Math.max(0,openingMiss(n,nonTuners.length)-openingMiss(n,tuners.length+nonTuners.length)):null;
+ const token=monsters.filter(c=>gyResourceKind(c)==='token-material'&&synchroTokenPayoff(c,context));
+ const links=gySendPairs(main).filter(p=>p.kind!=='token-material'||token.some(c=>c.id===p.targetId)||!context.synchroPlan);
+ const coverage={};for(const kind of [...new Set(links.map(p=>p.kind))])coverage[kind]=[...new Set(links.filter(p=>p.kind===kind).map(p=>p.targetId))].reduce((sum,id)=>sum+(count.get(id)||0),0);
+ const selectedBosses=egUnique(context.deck.filter(c=>planType(c)&8192)),levelPairs=new Set(),deployPairs=new Map();
+ for(const t of egUnique(tuners))for(const b of egUnique(nonTuners)){
+  const recruit=(provider,target)=>egNormal(provider)&&effectEdges(provider).some(e=>e.kind==='summon'&&e.premise==='normal-summon'&&/(?:^| or )hand(?:$| or )/.test(e.zone)&&effectTargets(provider,[target],e).length);
+  const placement=spFieldSpecial(t,b)||spFieldSpecial(b,t)||xpNormalFamily(t,b)||xpNormalFamily(b,t)||recruit(t,b)||recruit(b,t);
+  const fits=selectedBosses.filter(boss=>directSynchroHint(boss,[t,b]).code==='materials-proxy');
+  if(!fits.length)continue;
+  levelPairs.add(`${planLevel(t)}:${planLevel(b)}`);
+  if(placement&&fits.some(boss=>spSummonLock(t,boss)&&spSummonLock(b,boss)))deployPairs.set(`${t.id}:${b.id}`,(count.get(t.id)||0)*(count.get(b.id)||0));
+ }
+ const value={pairedTypes,tunerOnly,tokenCopies:token.length,cycleCoverage:coverage,cycleLinks:links,nominalLevelPairs:levelPairs.size,deployablePairCopies:[...deployPairs.values()].reduce((a,b)=>a+b,0),evidenceKind:'static-hypothesis',model:'Opening tuner/non-Tuner category overlap; selected direct printed material/placement and GY edges, not brick rate or summon guarantee'};
+ qualityMemo.set(context,value);return value;
+}
+function qualityPreserved(before,after){
+ if(before.balance.main<12)return true;
+ if([...selectedGyEndpointMethods(before)].some(method=>!selectedGyEndpointMethods(after).has(method)))return false;
+ if(!before.synchroPlan)return true;
+ const a=materialQuality(before),b=materialQuality(after);
+ if(a.tokenCopies>0&&b.tokenCopies===0)return false;
+ for(const [kind,copies] of Object.entries(a.cycleCoverage))if(copies>0&&!b.cycleCoverage[kind])return false;
+ if(a.deployablePairCopies>0&&b.deployablePairCopies===0)return false;
+ return true;
 }
 function synchroAdjustment(card,context){
  const s=context.synchroPlan;
@@ -841,7 +1623,9 @@ function synchroAdjustment(card,context){
  if(gyPartners.length&&/discard 1 card|send (?:1 card from your hand|the top card of your deck) to (?:the |your )?(?:gy|graveyard)/.test(t)){
    // Broad compatibility only: e.g. a discard cost can enable a GY extender later.
    // Preserve the activation premise, and never describe a guaranteed combo.
-   const n=4;points+=n;priority+=n;evidence.push({code:'synchro-gy-setup',points:n,cardIds:planUnique(gyPartners).slice(0,3).map(c=>c.id),premise:'Printed discard / GY setup condition'});
+   const boardUtility=/change the battle positions of all monsters your opponent controls/.test(t);
+   const n=boardUtility?7:4;points+=n;priority+=n;evidence.push({code:'synchro-gy-setup',points:n,cardIds:planUnique(gyPartners).slice(0,3).map(c=>c.id),premise:'Printed discard / GY setup condition; board target must exist for position-changing effects',conditional:true});
+   if(boardUtility){evidence.push({code:'engine-position-setup',role:'interact',points:0,premise:'Opponent monsters change battle position; does not remove them and can trigger Flip effects',conditional:true});warnings.push({code:'board-conditions',premise:'Opponent monster and a hand resource required'});}
  }
  const coreTuners=s.tuners.filter(coreTuner).length;
  if(coreTuner(card)&&coreTuners<Math.max(4,Math.ceil(context.planningMinimum*.17))){
@@ -862,14 +1646,9 @@ function nominalSynchroPaths(context){
  const owned=c=>context.ownedCounts.get(c.id)>0&&Number(context.marks[String(c.id)])!==-1;
  const bodies=planUnique([...s.main,...context.poolCards.filter(planMonster)]).filter(owned).slice(0,180),paths=[];
  for(const boss of s.sync.filter(owned)){
-  const material=String(boss.desc||'').split(/\r?\n/,1)[0].trim();
-  const named=/^"([^"]+)"\s*\+\s*1(?:\s*\+| or more)?\s*non-Tuner monsters?/i.exec(material);
-  const generic=/^1 Tuner\s*\+\s*1(?:\s*\+| or more)?\s*non-Tuner monsters?/i.exec(material);
-  if(!named&&!generic)continue;
-  for(const tuner of bodies.filter(c=>planTuner(c)&&(!named||planName(c)===named[1].toLowerCase()))){
-   // Variable/restricted material levels are not a nominal exact pair.
-   if(/when using this card as synchro material|when this card is used as synchro material/.test(planText(tuner)))continue;
-   for(const body of bodies.filter(c=>!planTuner(c)&&planLevel(c)+planLevel(tuner)===planLevel(boss))){
+  const slots=parseSlots(boss);if(!slots||slots.length!==2||slots[0].count!==1||slots[1].count!==1)continue;
+  for(const tuner of bodies.filter(c=>planTuner(c)&&slots[0].accept(c))){
+   for(const body of bodies.filter(c=>!planTuner(c)&&directSynchroHint(boss,[tuner,c]).code==='materials-proxy')){
     const chosen=[tuner,body].filter(c=>context.deckCounts.has(c.id)).length;if(!chosen)continue;
     const role=synchroRole(body,context);
     paths.push({bossId:boss.id,boss:boss.name,tunerId:tuner.id,tuner:tuner.name,materialId:body.id,material:body.name,selected:chosen,bossSelected:context.deckCounts.has(boss.id),utility:role?.points||0,signature:context.signature.some(c=>c.id===boss.id),evidenceKind:'static-hypothesis'});
@@ -879,29 +1658,47 @@ function nominalSynchroPaths(context){
  return paths.sort((a,b)=>b.selected-a.selected||Number(b.signature)-Number(a.signature)||b.utility-a.utility||a.bossId-b.bossId).slice(0,5);
 }
 function liveBuildPlan(context,getScore){
- const cards=context.poolCards.filter(c=>Number(context.marks[String(c.id)])!==-1&&(context.ownedCounts.get(c.id)||0)>(context.deckCounts.get(c.id)||0)&&(context.deckCounts.get(c.id)||0)<cardCopyLimit(context,c));
- const rows=cards.map(card=>({card,row:getScore(card.id)})).filter(x=>x.row&&(!x.row.copyAdvice||x.row.copyAdvice.remaining>0)&&!x.row.warnings.some(w=>w.code==='deck-at-limit')&&(x.row.recommendation!=='none'||x.row.evidence.some(e=>e.code==='materials-proxy')));
- const rank=(a,b)=>b.row.balancePriority-a.row.balancePriority||b.row.score-a.row.score||a.card.id-b.card.id;
- const choose=(pred,key,cmp=rank)=>rows.filter(pred).sort((a,b)=>Number(b.row.recommendation==='suggested')-Number(a.row.recommendation==='suggested')||cmp(a,b)).slice(0,3).map(({card,row})=>({cardId:card.id,name:card.name,remaining:Math.max(0,(context.ownedCounts.get(card.id)||0)-(context.deckCounts.get(card.id)||0)),target:row.copyAdvice?.target??1,selected:row.inDeck,copyReason:row.copyAdvice?.reason||'copy-flex',conditional:row.recommendation!=='suggested',route:row.evidence.find(e=>e.code==='xyz-route-density')?.route||null,reason:row.evidence.find(e=>e.code.startsWith('xyz-'))?.code||row.evidence.find(e=>e.code.startsWith(key))?.code||row.evidence[0]?.code||''}));
+ const canAdd=c=>!goalConflict(context,c.id)&&Number(context.marks[String(c.id)])!==-1&&(context.ownedCounts.get(c.id)||0)>(context.deckCounts.get(c.id)||0)&&context.deck.filter(x=>(Number(x.data?.alias)||x.id)===(Number(c.data?.alias)||c.id)).length<cardCopyLimit(context,c);
+ const cards=context.poolCards.filter(canAdd);
+ const rows=cards.map(card=>({card,row:getScore(card.id)})).filter(x=>x.row&&(!x.row.copyAdvice||x.row.copyAdvice.remaining>0)&&!x.row.warnings.some(w=>w.hard===true||w.code==='deck-at-limit'||w.code==='fusion-payoff-unavailable')&&(x.row.recommendation!=='none'||x.row.evidence.some(e=>['materials-proxy','extra-future','extra-bridge'].includes(e.code))));
+ const rank=(a,b)=>b.row.balancePriority-a.row.balancePriority||b.row.score-a.row.score||nativeStrategicTie(a.row,b.row,context)||a.card.id-b.card.id;
+ const choose=(pred,key,cmp=rank)=>rows.filter(pred).sort((a,b)=>Number(b.row.recommendation==='suggested')-Number(a.row.recommendation==='suggested')||cmp(a,b)).slice(0,3).map(({card,row})=>({cardId:card.id,name:card.name,remaining:Math.max(0,(context.ownedCounts.get(card.id)||0)-(context.deckCounts.get(card.id)||0)),target:row.copyAdvice?.target??1,selected:row.inDeck,copyReason:row.copyAdvice?.reason||'copy-flex',conditional:row.recommendation!=='suggested',route:row.evidence.find(e=>e.code==='xyz-route-density')?.route||null,reason:row.evidence.find(e=>e.code.startsWith('xyz-'))?.code||row.evidence.find(e=>e.code==='fusion-access')?.code||row.evidence.find(e=>e.code.startsWith(key))?.code||row.evidence[0]?.code||''}));
  const has=(row,code)=>row.evidence.some(e=>e.code===code),prefix=(row,code)=>row.evidence.some(e=>e.code.startsWith(code));
  const groups=[];
  const add=(id,items)=>{if(items.length)groups.push({id,items})};
  const typed=row=>row.evidence.some(e=>e.code.startsWith('resource-')&&e.points>=5);
  const typedExtension=row=>row.evidence.some(e=>(e.code.startsWith('resource-')||e.code.startsWith('engine-'))&&e.role==='extend'&&e.points>=5);
- const connected=row=>has(row,'deck-reference')&&has(row,'connected-role')||has(row,'signature')||typed(row)||has(row,'engine-reachable-payoff')||has(row,'engine-material-followup')||has(row,'engine-cost-access')||has(row,'engine-gy-payoff')||has(row,'engine-banish-extender')||prefix(row,'xyz-');
- const direct=row=>has(row,'xyz-route-density')||has(row,'xyz-level-copy-starter')||has(row,'xyz-family-search')||has(row,'engine-cost-access')||has(row,'balance-direct-access')||has(row,'balance-engine-access')||row.evidence.some(e=>e.code==='resource-deck-summon'&&e.selfCost||e.code==='resource-typed-search'&&e.direct);
+ const connected=row=>has(row,'extra-bridge')||has(row,'extra-future')||has(row,'fusion-access')||has(row,'engine-spell-counter-access')||has(row,'deck-reference')&&has(row,'connected-role')||has(row,'signature')||typed(row)||has(row,'engine-reachable-payoff')||has(row,'engine-material-followup')||has(row,'engine-cost-access')||has(row,'engine-exact-normal-recruit')||has(row,'engine-printed-evolution-access')||has(row,'engine-typed-gy-cycle')||has(row,'engine-gy-payoff')||has(row,'engine-banish-extender')||prefix(row,'xyz-');
+ const direct=row=>has(row,'extra-bridge')||has(row,'fusion-access')||has(row,'xyz-route-density')||has(row,'xyz-level-copy-starter')||has(row,'xyz-family-search')||has(row,'engine-cost-access')||has(row,'engine-exact-normal-recruit')||has(row,'engine-printed-evolution-access')||has(row,'balance-direct-access')||has(row,'balance-engine-access')||row.evidence.some(e=>e.code==='resource-deck-summon'&&e.selfCost||e.code==='resource-typed-search'&&e.direct);
  const density=row=>row.evidence.find(e=>e.code==='xyz-route-density')?.route?.priority||0;
- const engineCompare=(a,b)=>Number(direct(b.row))-Number(direct(a.row))||density(b.row)-density(a.row)||Number(has(b.row,'synchro-access'))-Number(has(a.row,'synchro-access'))||Number(connected(b.row))-Number(connected(a.row))||rank(a,b);
+ const engineCompare=(a,b)=>Number(has(b.row,'extra-bridge'))-Number(has(a.row,'extra-bridge'))||Number(direct(b.row))-Number(direct(a.row))||density(b.row)-density(a.row)||Number(has(b.row,'synchro-access'))-Number(has(a.row,'synchro-access'))||Number(connected(b.row))-Number(connected(a.row))||rank(a,b);
  // Keep engine access separate from generic normal bodies; generic fillers are fallback only.
  add('access',choose(({card,row})=>!planExtra(card)&&(direct(row)||has(row,'synchro-access')||has(row,'balance-search')||has(row,'signature')&&planMonster(card)&&planLevel(card)<=4),'balance-',engineCompare));
  if(context.synchroPlan){
-  add('material',choose(({card,row})=>(!planTuner(card)&&prefix(row,'synchro-')||typedExtension(row)),'synchro-',(a,b)=>(b.row.evidence.find(e=>e.code.startsWith('synchro-'))?.points||0)-(a.row.evidence.find(e=>e.code.startsWith('synchro-'))?.points||0)||rank(a,b)));
+  add('material',choose(({card,row})=>!planExtra(card)&&(!planTuner(card)&&prefix(row,'synchro-')||typedExtension(row)),'synchro-',(a,b)=>(b.row.evidence.find(e=>e.code.startsWith('synchro-'))?.points||0)-(a.row.evidence.find(e=>e.code.startsWith('synchro-'))?.points||0)||rank(a,b)));
  }else{
   add('engine',choose(({card,row})=>!planExtra(card)&&connected(row)&&row.roles.some(r=>['extend','recover','search'].includes(r))&&!row.warnings.some(w=>['combo-piece-missing','lv-pair-missing','target-missing'].includes(w.code)),'deck-reference',engineCompare));
  }
  add('engine-payoff',choose(({card,row})=>!planExtra(card)&&(has(row,'engine-reachable-payoff')||has(row,'xyz-rankup-route')),'engine-reachable-payoff',(a,b)=>Number(has(b.row,'engine-payoff-interaction'))-Number(has(a.row,'engine-payoff-interaction'))||b.row.score-a.row.score||rank(a,b)));
- add('payoff',choose(({card,row})=>planExtra(card)&&has(row,'materials-proxy'),'materials-proxy'));
- add('response',choose(({row})=>(has(row,'balance-interaction')||has(row,'xyz-interaction')),'balance-interaction'));
+ const extraCount=context.deck.filter(planExtra).length,extraOpen=extraCount<(context.extraLimit??15);
+ const extraDiagnostics=[];
+ // Extra cards have their own capacity; require actual selected material access,
+ // not just high score, character signature, or an arbitrary equal level.
+ if(extraOpen&&context.expedition?.goal!=='noextra'){
+   // Evaluate Extra independently from Main category gates and deck-fill
+   // stages. A conditional monster effect is not itself a summon lock.
+   const extraRows=cards.filter(planExtra).map(card=>({card,row:getScore(card.id),hint:materialHint(card,context.deck,context)})).filter(x=>{
+     const blocked=x.row?.warnings.filter(w=>['deck-at-limit','player-avoid'].includes(w.code)||w.code==='summon-lock'&&!/turn you activate this effect|for the rest of this turn/i.test(w.restriction||''))||[];
+     const eligible=Boolean(x.row&&x.hint?.code==='materials-proxy'&&(!x.row.copyAdvice||x.row.copyAdvice.remaining>0)&&!blocked.length);
+     extraDiagnostics.push({cardId:x.card.id,name:x.card.name,material:x.hint?.code||'unknown',method:x.hint?.method||null,route:x.hint?.route||null,printedType:planType(x.card),rawType:x.card.nativeRawType??planType(x.card),printedRank:planLevel(x.card),recipeHeader:xpRecipeText(x.card.desc).split(/\r\n|\r|\n/,1)[0].slice(0,180),recipeLength:String(x.card.desc||'').length,remaining:x.row?.copyAdvice?.remaining??null,blocked:blocked.map(w=>w.code),eligible});
+     return eligible;
+   });
+   const payoffValue=x=>Number(context.signature.some(c=>c.id===x.card.id))*3-Math.max(0,(x.hint.materials?.length||2)-2)*2+Math.min(3,Math.max(0,Number(x.card.atk||0))/1200)+(x.row.roles.includes('interact')?1:0)+(x.hint.method==='Xyz'&&x.hint.route!=='same-level-copies'?5:0);
+   extraRows.sort((a,b)=>Number(a.row.inDeck>0)-Number(b.row.inDeck>0)||Number(b.hint.route==='synchro-climb')-Number(a.hint.route==='synchro-climb')||payoffValue(b)-payoffValue(a)||rank(a,b));
+   add('payoff',extraRows.slice(0,5).map(({card,row,hint})=>({cardId:card.id,name:card.name,remaining:Math.max(0,(context.ownedCounts.get(card.id)||0)-(context.deckCounts.get(card.id)||0)),target:row.copyAdvice?.target??1,selected:row.inDeck,copyReason:row.copyAdvice?.reason||'copy-payoff',conditional:true,reason:hint.route==='synchro-climb'?'synchro-climb':'extra-access',materials:hint.materials,intermediate:hint.intermediate||[],setupMaterials:hint.setupMaterials||[]})));
+ }
+ add('extra-material',choose(({card,row})=>!planExtra(card)&&(has(row,'extra-bridge')||has(row,'extra-future')),'extra-'));
+ add('response',choose(({card,row})=>!planExtra(card)&&(has(row,'balance-interaction')||has(row,'xyz-interaction')),'balance-interaction'));
  add('recovery',choose(({card,row})=>!planExtra(card)&&(has(row,'balance-recovery')||has(row,'balance-draw')||has(row,'xyz-recovery')||has(row,'xyz-restart')||row.evidence.some(e=>e.role==='recover'&&(e.code.startsWith('resource-')||e.code.startsWith('engine-')))&&!row.warnings.some(w=>w.code==='target-missing')),'balance-',(a,b)=>Number(has(b.row,'balance-recovery')||has(b.row,'balance-draw'))-Number(has(a.row,'balance-recovery')||has(a.row,'balance-draw'))||rank(a,b)));
  add('fallback',choose(({card,row})=>!planExtra(card)&&has(row,'balance-body')&&!connected(row)&&!prefix(row,'synchro-')&&!direct(row),'balance-body'));
  const b=context.balance,s=context.synchroPlan,xyz=context.xyzPlan,atMinimum=b.main>=b.planningMinimum;
@@ -921,25 +1718,54 @@ function liveBuildPlan(context,getScore){
  else if(s&&readyMaterials<Math.ceil(b.planningMinimum*.23))wants=['material','access','response','recovery','fallback'];
  else if(!s&&b.main<Math.floor(b.planningMinimum*.55))wants=['engine','access','response','recovery','fallback'];
  else wants=['recovery','response','engine','material','access','fallback'];
+ if(!atMinimum&&groups.some(g=>g.id==='extra-material'))wants.splice(Math.max(1,wants.indexOf('fallback')),0,'extra-material');
+ if(!atMinimum&&context.expedition&&['burn','deckout'].includes(context.expedition.goal)){
+  const core=choose(({card,row})=>!planExtra(card)&&goalPriority(context,card.id)>0&&!evMissing(row).length,'goal-fit');
+  if(core.length){
+    groups.unshift({id:'goal',items:core});
+    if(!context.deck.some(c=>goalPriority(context,c.id)>0)||b.bodyGap===0)wants.unshift('goal');
+    else wants.splice(1,0,'goal');
+  }
+ }
+ // Finish a concrete owned Fusion recipe before recommending a redundant
+ // generic spell tutor. The ready bridge must itself be usable and named.
+ const exactFusion=!atMinimum&&context.expedition?.goal!=='noextra'&&choose(({card,row})=>!planExtra(card)&&row.recommendation==='suggested'&&row.evidence.some(e=>e.code==='extra-bridge'&&e.cardIds.some(id=>cardType(context.index.get(id))&BITS.FUSION)),'extra-bridge');
+ if(exactFusion?.length){groups.push({id:'fusion-completion',items:exactFusion});wants.splice(wants[0]==='goal'?1:0,0,'fusion-completion');}
  const eligible=wants.map(id=>groups.find(g=>g.id===id)).filter(Boolean);
  const definitive=eligible.find(g=>g.items.some(c=>!c.conditional));
  let next=definitive?{stage:definitive.id,...definitive.items.find(c=>!c.conditional)}:eligible.length?{stage:eligible[0].id,...eligible[0].items[0]}:null;
  // A random draft may have no remaining high-confidence pick, even though
  // the run requires more cards. Expose a separately labeled fallback, never
  // promote impossible effects or violate physical/card-specific copy limits.
+ let mainStatus=atMinimum?'complete':next?'recommended':'needs-card';
  if(!next&&!atMinimum){
-  const remaining=cards.filter(c=>!planExtra(c)).map(card=>({card,row:getScore(card.id),profile:balanceProfile(card,context.deck)}))
-    .filter(x=>x.row&&!x.row.warnings.some(w=>w.hard===true||w.code.startsWith('xyz-missing-')||['deck-at-limit','player-avoid','combo-piece-missing','lv-pair-missing','target-missing','fusion-extra-missing','engine-conflict-gy','engine-missing-response-cost','engine-missing-recovery-target'].includes(w.code)))
-    .filter(({card,profile})=>profile.normalBody||profile.interaction||profile.draw||profile.recovery||profile.nominalAccess||profile.directTutor||planMonster(card)&&planLevel(card)<=4&&planLevel(card)>0&&!/cannot be normal summoned|must (?:first )?be special summoned/.test(planText(card))&&!(planType(card)&128));
-  const utility=x=>Number(x.profile.normalBody)*4+Number(x.profile.interaction)*3+Number(x.profile.recovery)*2+Number(x.profile.directTutor)*3+Math.min(3,Number(x.card.atk||0)/800);
-  remaining.sort((a,b)=>utility(b)-utility(a)||b.row.score-a.row.score||a.card.id-b.card.id);
-  if(remaining.length){const picks=remaining.slice(0,3).map(({card,row})=>({cardId:card.id,name:card.name,remaining:(context.ownedCounts.get(card.id)||0)-(context.deckCounts.get(card.id)||0),target:Math.max((row.inDeck||0)+1,row.copyAdvice?.target||1),selected:row.inDeck,copyReason:'copy-flex',conditional:true,reason:'collection-fallback'}));groups.push({id:'limited-pool',items:picks});next={stage:'limited-pool',...picks[0]};}
+  const pool=cards.filter(c=>!planExtra(c)).map(card=>({card,row:getScore(card.id),profile:balanceProfile(card,context.deck)})).filter(x=>x.row);
+  const totalFree=pool.reduce((n,x)=>n+Math.min(Math.max(0,(context.ownedCounts.get(x.card.id)||0)-(context.deckCounts.get(x.card.id)||0)),Math.max(0,cardCopyLimit(context,x.card)-(context.deckCounts.get(x.card.id)||0))),0);
+  const blocked=x=>x.row.warnings.some(w=>w.hard===true||w.code.startsWith('xyz-missing-')||['deck-at-limit','player-avoid','combo-piece-missing','lv-pair-missing','target-missing','structure-controller-owned-only','fusion-extra-missing','engine-conflict-gy','engine-missing-response-cost','engine-missing-recovery-target','structure-insufficient-copies'].includes(w.code));
+  const usable=x=>!blocked(x)&&(x.profile.normalBody||x.profile.interaction||x.profile.draw||x.profile.recovery||x.profile.nominalAccess||x.profile.directTutor||planMonster(x.card)&&planLevel(x.card)<=4&&planLevel(x.card)>0&&!/cannot be normal summoned|must (?:first )?be special summoned/.test(planText(x.card))&&!(planType(x.card)&128));
+  // A weak but live card is preferable to a dead engine piece. In a thin draft,
+  // keep building to the game minimum with an explicitly provisional slot.
+  // Never score such a slot as a verified synergy or exceed physical/legal copies.
+  const protection=x=>/you take no battle damage this turn|your monsters cannot be destroyed by battle this turn|make that attack a direct attack instead/.test(planText(x.card));
+  const utility=x=>Number(protection(x))*3+Number(x.profile.normalBody)*4+Number(x.profile.interaction)*4+Number(x.profile.recovery)*2+Number(x.profile.directTutor)*3+Number(x.profile.draw)*2+Math.min(3,Number(x.card.atk||0)/800)+(blocked(x)?-8:0)-Number(x.profile.dependent)*2;
+  const connectedLate=pool.filter(x=>x.row.recommendation==='suggested'&&!blocked(x));
+  const live=pool.filter(usable).filter(x=>!x.row.copyAdvice||x.row.copyAdvice.remaining>0),preferred=connectedLate.length?connectedLate:live;
+  const candidates=pool.filter(x=>!blocked(x)&&(!x.row.copyAdvice||x.row.copyAdvice.remaining>0));
+  const remaining=preferred.length?preferred:candidates,fallback=remaining.length?remaining:b.main+totalFree>=b.planningMinimum?pool.filter(x=>!x.row.warnings.some(w=>w.hard===true||w.code==='fusion-payoff-unavailable'||w.code==='structure-controller-owned-only')):[];
+  fallback.sort((a,b)=>utility(b)-utility(a)||b.row.score-a.row.score||a.card.id-b.card.id);
+  if(fallback.length){
+    const provisional=!preferred.length;
+    const picks=fallback.slice(0,3).map(({card,row})=>({cardId:card.id,name:card.name,remaining:(context.ownedCounts.get(card.id)||0)-(context.deckCounts.get(card.id)||0),target:Math.max((row.inDeck||0)+1,row.copyAdvice?.target||1),selected:row.inDeck,copyReason:'copy-flex',conditional:true,reason:provisional?'temporary-slot':connectedLate.length?'connected-support':'collection-fallback'}));
+    groups.push({id:provisional?'temporary-slot':'limited-pool',items:picks});next={stage:provisional?'temporary-slot':'limited-pool',...picks[0]};mainStatus=provisional?'temporary':'fallback';
+  } else mainStatus=b.main+totalFree<b.planningMinimum?'insufficient-pool':'no-eligible-main';
  }
 
  const paths=nominalSynchroPaths(context);
  const xyzPaths=xyz?xyz.paths.filter(p=>p.paths.length).map(p=>({boss:p.boss.name,rank:p.paths[0].rank,method:p.paths[0].method,materials:p.paths[0].cards.map(id=>context.index.get(id)?.name||String(id))})).slice(0,5):[];
  const copyReview=planUnique(context.deck).map(c=>getScore(c.id)).filter(r=>r?.copyAdvice&&r.copyAdvice.selected>r.copyAdvice.target&&r.mark!==1).map(r=>({cardId:r.cardId,name:r.name,...r.copyAdvice})).slice(0,3);
- return {mode:s?'synchro':xyz?'xyz':'general',atMinimum,paths,xyzPaths,next,groups,copyReview,evidenceKind:'static-hypothesis'};
+ const extraNext=groups.find(g=>g.id==='payoff')?.items[0]||null;
+ const availableExtra=cards.filter(planExtra).length,extraStatus=context.expedition?.goal==='noextra'||!extraOpen?'disabled':extraNext?'recommended':availableExtra?'no-verified-materials':'no-owned-extra';
+ return {mainStatus,mainCount:b.main,mainMinimum:b.planningMinimum,extraStatus,availableExtra,extraNext,extraCount,extraLimit:context.extraLimit??15,mode:s?'synchro':xyz?'xyz':'general',atMinimum,paths,xyzPaths,extraDiagnostics,next,groups,copyReview,materialQuality:s?materialQuality(context):null,evidenceKind:'static-hypothesis'};
 }
 
 
@@ -1016,7 +1842,9 @@ function selectedIds(run) {
   return array(run?.selected).filter(i=>Number.isInteger(i)&&i>=0&&i<pool.length).map(i=>asId(pool[i])).filter(Boolean);
 }
 function matchesStatCondition(condition, card) {
-  if(!Array.isArray(condition)||!isMonster(card))return 'unknown';
+  if(!isMonster(card))return 'unknown';
+  if(condition===true||condition===false)return condition;
+  if(!Array.isArray(condition))return 'unknown';
   const [op,n,...rest]=condition;
   if(op==='and'||op==='or'){
     const results=[n,...rest].map(c=>matchesStatCondition(c,card));
@@ -1056,19 +1884,52 @@ function relicMatches(card,relic,context){
   const statPoints=Math.min(3,hits.filter(h=>h.code==='relic-stat').length*2),conditionalPoints=graph.status==='conditional'?1:0;
   return {hits,penalty,points:Math.min(3,statPoints+conditionalPoints),statPoints,conditionalPoints,graph};
 }
+// Static witness for a named ritual using Main Deck tributes. Other
+// procedures (e.g. banishing from GY) need their own resource model.
+function ritualHint(card,deck){
+  const result=(code,more={})=>({code,method:'Ritual',...more});
+  let missing=false,unsupported=false;
+  for(const spell of deck.filter(c=>(smType(c)&130)===130)){
+    const text=smLockText(spell);
+    const named=/^this card (?:is|can be) used to ritual summon "([^"]+)"\.\s*/.exec(text);
+    if(!named){if(/\britual summon\b/.test(text))unsupported=true;continue;}
+    if(named[1]!==smName(card))continue;
+    const cost=text.slice(named[0].length);
+    const minimum=/^you must also tribute (?:monsters from your hand or field whose total levels equal|a monster from your hand or field whose level is) (\d+) or more\./.exec(cost);
+    if(!minimum){unsupported=true;continue;}
+    const single=cost.startsWith('you must also tribute a monster ');
+    const bodies=deck.filter(c=>smMonster(c)&&c.id!==card.id&&smLevel(c)>0&&
+      !(smType(c)&16384)&&!/\bcannot be tributed\b/.test(smText(c)));
+    // A copy in hand can be tributed. Never spend the intended payoff.
+    const materials=[];let total=0;
+    for(const c of bodies.sort((a,b)=>smLevel(b)-smLevel(a))){
+      materials.push(c.id);total+=smLevel(c);
+      if(total>=Number(minimum[1]))return result('materials-proxy',{materials,spellId:spell.id,route:'printed-ritual-tribute',conditional:true});
+      if(single)break;
+    }
+    missing=true;
+  }
+  return result(unsupported?'materials-unverified':'materials-missing',{reason:unsupported?'unparsed-ritual-procedure':missing?'insufficient-tribute-levels':'ritual-spell-missing'});
+}
 function materialHint(card, deck, context) {
+  const projected=printedMethodProjection(card);if(projected!==card)return materialHint(projected,deck,context);
   const type=cardType(card), lvl=levelOf(card), text=String(card?.desc||'');
+  const methods=type&EXTRA_METHOD_MASK;if(methods&&(methods&(methods-1))!==0)return {code:'materials-unverified',method:null,materials:[],route:null,reason:'conflicting-native-summon-type'};
   if(!(type&EXTRA_MASK)&&!(type&BITS.RITUAL))return null;
   const bodies=deck.filter(c=>c.id!==card.id&&isMonster(c)&&!isExtra(c));
   if(type&BITS.FUSION)return fusionHint(card,deck,context);
   if(type&BITS.SYNCHRO)return synchroHint(card,deck);
   if(type&BITS.LINK)return linkHint(card,deck);
-  if(type&BITS.XYZ){const spec=xpMaterials(card);return {code:!spec?'materials-unverified':xpPathsFor(card,deck,context).length?'materials-proxy':'materials-missing',method:'Xyz'};}
-  if(type&BITS.RITUAL){const partners=deck.some(c=>cardType(c)&BITS.SPELL&&/\britual summon\b/.test(normalize(c.desc))&&(describes(c,card)||/\bany ritual monster\b/.test(normalize(c.desc))));return {code:partners?'materials-proxy':'materials-missing',method:'Ritual'};}
+  if(type&BITS.XYZ){const spec=xpMaterials(card),paths=spec?xpPathsFor(card,deck,context):[],best=paths.find(p=>p.normalCost===0)||paths.find(p=>p.method!=='same-level-copies')||paths[0];return {code:!spec?'materials-unverified':paths.length?'materials-proxy':'materials-missing',method:'Xyz',materials:best?.cards||[],route:best?.method||null};}
+  if(type&BITS.RITUAL)return isMonster(card)?ritualHint(card,deck):null;
   return {code:'materials-unverified',method:'Link'};
 }
 function namedSummonGate(card,context){
  const text=String(card?.desc||'').replace(/\s+/g,' '),deck=context.deck.filter(c=>c.id!==card.id&&!isExtra(c)),has=name=>deck.some(c=>normalize(c.name)===name);
+ // A Guardian-like monster requires the named card already face-up; a
+ // missing physical target makes that summon line unusable in this draft.
+ const required=/cannot be summoned unless you control (?:a|an|1) face-up ["“]([^"”]+)["”]/i.exec(text);
+ if(required&&context.nameIndex.has(normalize(required[1]))&&!has(normalize(required[1])))return {code:'combo-piece-missing',missing:[normalize(required[1])],premise:'named face-up summon requirement'};
  // Exact printed tribute + summon paths. Only apply when both named pieces resolve to actual cards.
  const target=/special summon 1 ["“]([^"”]+)["”] from your (?:hand(?: or (?:your )?deck)?|deck)/i.exec(text);
  const cost=/tribute 1 ["“]([^"”]+)["”];/i.exec(text);
@@ -1101,8 +1962,28 @@ function nominalExtraRole(card,context){
   if(!targets.length)return null;
   return {code:'nominal-extra-role',targets:targets.slice(0,5),premise:premise[1]};
 }
+// Local strategic projection of printed summon methods. The native engine may expose
+// more than one Extra class bit while drafting (observed Xyz + Fusion). Do not alter
+// the native card object or its rules. Resolve only exact public catalogue evidence.
+const EXTRA_METHOD_MASK=64|8192|8388608|67108864;
+const EXTRA_METHOD_REFERENCE={"146746":[[67108897,2,"040dd769",486]],"286392":[[8225,5,"26caaa84",374]],"359563":[[8388641,4,"349c5c92",217]],"440556":[[8388641,4,"1da3015a",205]],"464362":[[97,6,"b492fb43",353]],"494922":[[8225,10,"18b00979",410]],"581014":[[8388641,4,"f67bf037",258]],"601193":[[8225,6,"c10c576d",449]],"698785":[[8388641,8,"81505cae",127]],"739444":[[67108897,3,"0832269e",257]],"770365":[[8388641,5,"17353878",400]],"900787":[[8225,6,"eed1ebd4",253]],"987311":[[8225,7,"2d416c7d",347]],"1249315":[[8388641,2,"556a29ef",234]],"1322368":[[67108897,2,"6ee1f7a3",454]],"1412158":[[97,6,"b1c6733c",329]],"1426714":[[8388641,3,"701e3e5a",360]],"1482001":[[67108897,1,"ccd73d04",81]],"1508649":[[67108897,2,"fd9379c2",457]],"1516510":[[97,8,"d768d1b3",547]],"1546123":[[97,10,"d809f76e",208]],"1561110":[[97,8,"7be198cb",477]],"1621413":[[8388641,5,"f89b443b",526]],"1639384":[[8388641,8,"2cb94832",232]],"1641882":[[65,3,"87646709",35]],"1686814":[[8225,12,"c1421569",587]],"1735088":[[67108897,2,"0fc9fa8d",491]],"1828513":[[8388641,4,"35584ef5",235]],"1855932":[[8388641,4,"f66501b1",485]],"1861629":[[67108897,3,"ba454584",264]],"1945387":[[97,8,"a67b3d9b",136]],"1948619":[[67108897,2,"fac36c05",592]],"1992816":[[8388641,9,"676efebd",560]],"2061963":[[8388641,4,"5d057b0c",307]],"2091298":[[8388641,4,"b817399d",262]],"2111707":[[97,6,"81cfee65",318]],"2129638":[[97,10,"9ef6b069",485]],"2191144":[[8388641,4,"b94eb16b",161]],"2203790":[[8225,6,"5671333f",153]],"2220237":[[67108897,1,"bbc8be0e",263]],"2322421":[[8225,8,"42328ca9",151]],"2368215":[[67108897,1,"bf39a740",410]],"2403771":[[8225,7,"9b9718a9",312]],"2407234":[[8388641,4,"3de40e0d",385]],"2411269":[[67108897,4,"3596fd37",457]],"2504891":[[65,7,"6bf48128",34]],"2519690":[[97,7,"eb4e510d",371]],"2530830":[[8388641,9,"a82acb47",548]],"2645637":[[67108897,4,"53fb202c",471]],"2665273":[[8388641,9,"370aa0ba",410]],"2743001":[[8225,9,"b5d660ba",321]],"2766877":[[8388641,2,"a3d089a8",181]],"2772236":[[8225,6,"eef8c994",218]],"2857636":[[67108897,2,"2f160a40",363]],"2956282":[[8225,6,"e55e9c5d",262]],"2978414":[[8388641,8,"f4341be9",413]],"3113836":[[97,5,"2213bbd9",249]],"3134857":[[67108897,4,"209e8a99",380]],"3356494":[[67108897,2,"bff11fab",466]],"3366982":[[97,5,"30afa94e",148]],"3429238":[[8225,6,"bfd990a7",389]],"3486020":[[8225,9,"48d0e26d",516]],"3507053":[[67108897,1,"b04c51cd",523]],"3642509":[[97,8,"5b3bbdd0",226]],"3679218":[[67108897,1,"29a4a81e",382]],"3758046":[[8388641,4,"187a68be",513]],"3779662":[[97,8,"2d8db4d4",507]],"3790062":[[8388641,2,"3a59cf95",203]],"3792766":[[67108897,3,"21a623f5",316]],"3814632":[[8388641,10,"1c563c71",296]],"3897065":[[97,9,"5b08a9f2",524]],"3966653":[[8225,6,"6d85bf93",405]],"3987233":[[67108897,2,"2aadf9b6",308]],"3989465":[[8388641,3,"f2f33f2c",219]],"4019153":[[8388641,1,"129c9e1b",258]],"4103668":[[8225,7,"9747e2d0",516]],"4179255":[[8225,7,"2f25e4d1",386]],"4280258":[[67108897,4,"720e8d73",363]],"4290468":[[8225,6,"1964eb3c",448]],"4423206":[[8388641,3,"9369b13b",213]],"4478086":[[67108897,2,"74bf00bc",488]],"4591250":[[97,8,"9cb4feb6",456]],"4628897":[[97,10,"125fb041",615]],"4688231":[[97,6,"794f68fb",427]],"4709881":[[67108897,2,"31207b05",458]],"4729591":[[67108897,1,"8d46e805",401]],"4779823":[[8225,7,"398aa7c2",411]],"4796100":[[97,6,"a48a5d9a",254]],"4914353":[[67108897,2,"f33036f4",344]],"4997565":[[8388641,3,"32aeb24a",546]],"5014629":[[8388641,3,"36e8dbfb",151]],"5041348":[[8225,8,"a1946f5a",413]],"5043010":[[67108897,4,"fdc43709",381]],"5128859":[[97,8,"f6b6172b",267]],"5309481":[[8225,6,"507f0723",163]],"5329790":[[67108897,2,"5b12377e",233]],"5368615":[[65,6,"21846cdc",22]],"5402805":[[67108865,3,"464024c7",37]],"5524387":[[67108897,3,"61c537d0",386]],"5600127":[[65,7,"633c7a83",31]],"5614808":[[8225,8,"1890e9c8",521]],"5772618":[[8225,8,"57de3ed2",517]],"5821478":[[67108897,4,"1b30c32b",384]],"6021033":[[8225,6,"6e0a2540",254]],"6150044":[[97,9,"be3b7a71",339]],"6165656":[[8388641,9,"b2276bfd",394]],"6247535":[[8388641,4,"7446e039",430]],"6284176":[[8388641,6,"e1dbed3c",443]],"6387204":[[8388641,7,"f47973e9",542]],"6511113":[[8388641,4,"57970f3b",523]],"6568731":[[8225,7,"26c77151",432]],"6588580":[[8225,8,"8517870c",254]],"6602300":[[97,8,"ebe4eeac",221]],"6622715":[[67108897,3,"d3fd61b6",428]],"6766208":[[8225,10,"5f63352f",387]],"6840573":[[65,5,"3a8dc5ca",31]],"6983839":[[8388641,4,"1b2e827f",141]],"7194917":[[8388641,4,"40003f7b",450]],"7243511":[[97,6,"55ff085b",148]],"7391448":[[8225,6,"e8eed48b",188]],"7480763":[[67108897,2,"76243c29",464]],"7582066":[[8225,6,"4729d9dc",280]],"7593748":[[8388641,4,"67393d67",506]],"7778726":[[67108897,2,"d4f68b36",301]],"7841112":[[8225,10,"0d54d20d",589]],"8165596":[[8388641,8,"f040cbe1",586]],"8198620":[[97,8,"254544b6",442]],"8310162":[[8225,10,"cbcfffbd",311]],"8327462":[[65,6,"1194f485",30]],"8387138":[[8388641,4,"ab1bbb34",539]],"8463720":[[97,8,"8d69fbd5",246]],"8491308":[[67108897,1,"6d4ffc1f",248]],"8491961":[[8388641,1,"57d68c92",388]],"8561192":[[8225,10,"5f082675",121]],"8602351":[[67108897,2,"7a2af5e0",548]],"8611007":[[8225,6,"a71abd31",178]],"8692301":[[65,8,"b53628d7",44]],"8728498":[[67108897,2,"edcb9c9e",466]],"8763963":[[8225,10,"2445d30e",369]],"8802510":[[67108897,2,"8b70e0e5",444]],"8809344":[[8388641,4,"5826af6c",467]],"9012916":[[8225,8,"e611f984",469]],"9024198":[[67108897,2,"dfe35d95",613]],"9053187":[[8388609,4,"46637177",18]],"9161357":[[8388641,6,"3cf450ef",527]],"9272381":[[8388641,5,"b3a4b275",549]],"9293977":[[65,6,"d37dd612",40]],"9348522":[[8225,9,"037cac76",226]],"9464441":[[8225,8,"8c8d2346",538]],"9617996":[[67108897,2,"c999534e",416]],"9634146":[[8225,7,"3dee93f4",493]],"9653271":[[65,5,"5fa46853",30]],"9753964":[[8225,9,"3f77fa95",376]],"9888196":[[8225,10,"e591f307",496]],"9910360":[[97,8,"1317722f",196]],"10002346":[[8388641,2,"110c6c94",208]],"10248389":[[97,7,"7e7f99a1",330]],"10365322":[[97,6,"f70b879e",329]],"10383554":[[97,7,"6296f2e1",362]],"10389142":[[8388641,7,"b846d2a6",290]],"10443957":[[8388641,6,"50af2f7b",508]],"10526791":[[97,8,"5917379f",229]],"10547580":[[67108897,2,"df93dcf1",413]],"10552026":[[67108897,2,"9ebd67ca",250]],"10613952":[[8388641,5,"2cbf1b50",476]],"10669138":[[67108897,5,"d3645918",431]],"10678778":[[8388641,8,"24a8af47",571]],"10755984":[[8225,7,"9f4ba697",206]],"10817524":[[97,9,"eadae15a",261]],"10920352":[[97,6,"ff611bb4",81]],"10960419":[[97,2,"f476e94c",406]],"11039171":[[97,6,"8ce02b97",273]],"11270236":[[97,10,"594f760c",508]],"11398059":[[8388641,4,"093e1332",126]],"11411223":[[8388641,4,"162b80fd",152]],"11502550":[[97,7,"4d209206",360]],"11510448":[[8388641,4,"a7bb23f9",579]],"11516241":[[67108897,4,"374c71c7",356]],"11522979":[[8388641,5,"8c723eed",592]],"11646785":[[8388641,4,"0395b161",445]],"11674673":[[67108897,2,"6c810f7a",438]],"11738489":[[67108897,6,"582ced4c",420]],"11790356":[[8225,8,"e73268d7",364]],"11901678":[[65,9,"da8d5f29",96]],"11969228":[[67108897,2,"1e425d11",568]],"12014404":[[8388641,4,"9af92bcc",369]],"12015000":[[97,4,"622148c2",361]],"12023931":[[67108897,2,"ac3c1304",415]],"12081875":[[67108897,4,"7604b48a",493]],"12219047":[[8388641,2,"4e810134",357]],"12307878":[[97,7,"bc293b79",258]],"12421694":[[67108897,1,"4d2a7928",381]],"12450071":[[67108897,2,"96bc7743",366]],"12496261":[[12321,6,"efd1d9ac",359]],"12533811":[[8388641,1,"ce92b236",171]],"12615446":[[8388641,3,"8b0cd638",449]],"12632096":[[8388641,9,"83d849a7",511]],"12652643":[[97,10,"e8f6017c",388]],"12678870":[[97,6,"40b83265",500]],"12744567":[[8388641,5,"b14b776b",482]],"12948099":[[8225,4,"fb5be93d",341]],"12986807":[[8225,6,"07b40115",236]],"13030280":[[8388641,5,"8a575696",386]],"13108445":[[97,6,"e192564e",331]],"13117073":[[67108897,2,"ad71e359",331]],"13143275":[[67108897,1,"e5532114",391]],"13183454":[[8388641,5,"d08a8191",155]],"13203964":[[67108897,5,"92bd6326",478]],"13293158":[[97,8,"bb69c8ca",310]],"13331639":[[16777313,12,"44a2cd52",865]],"13452889":[[67108897,3,"28a5eb38",418]],"13455674":[[8225,9,"cb2a773e",394]],"13529466":[[97,4,"0a43f0ec",176]],"13574687":[[8225,3,"7d8bd369",170]],"13722870":[[97,6,"29146580",217]],"13756293":[[97,7,"9442b63f",173]],"13803864":[[97,6,"6e0010d7",165]],"13857930":[[97,4,"755c88d4",382]],"13995824":[[8225,7,"5231c29a",203]],"14017402":[[97,10,"81f03abd",432]],"14152862":[[8388641,6,"1a0ff7bc",200]],"14225239":[[97,5,"3ae54218",179]],"14306092":[[8388641,3,"93e4da81",246]],"14365823":[[67108897,2,"8d4e6059",347]],"14577226":[[8225,7,"52709f85",437]],"14812471":[[67108897,1,"3e8f263e",336]],"14970113":[[8388641,4,"1d1c7f49",590]],"15028680":[[8225,6,"257492b3",162]],"15092394":[[8388641,5,"18d4ce86",579]],"15232745":[[8388641,1,"129c9e1b",258]],"15237615":[[65,6,"b64a5fe5",29]],"15240238":[[8225,3,"99f66ee7",217]],"15248594":[[12321,8,"8c43fd57",397]],"15291624":[[97,8,"c7f719ac",458]],"15561463":[[8388641,6,"16182d86",122]],"15627227":[[67108897,2,"77fc252d",455]],"15661378":[[97,9,"8722d01b",545]],"15844566":[[67108897,3,"600919ac",362]],"15914410":[[8388641,3,"48e0e2c0",281]],"15939229":[[8388641,8,"3471d9ba",556]],"16006416":[[97,8,"a1c8dada",447]],"16037007":[[8388641,7,"54244ae2",241]],"16051717":[[8225,7,"dee3d524",307]],"16114248":[[97,5,"4f374481",68]],"16172067":[[8225,10,"f8e16e51",533]],"16195942":[[8388641,4,"c0d31f18",200]],"16259549":[[8388641,3,"453707a4",504]],"16304628":[[97,6,"3f3874b0",281]],"16507828":[[65,6,"3b9ba937",44]],"16527176":[[8193,9,"3b5f7da4",43]],"16643334":[[8388641,4,"d8e99416",492]],"16691074":[[8388641,7,"fd4a69f7",416]],"17016362":[[8388641,4,"ae0a9a27",647]],"17032740":[[97,9,"3fec1f06",642]],"17377751":[[8225,5,"632dfd52",223]],"17382973":[[67108897,2,"437f19f9",335]],"17412721":[[97,4,"b71ea9eb",326]],"17548456":[[8225,10,"bfb7f184",195]],"17739335":[[67108897,3,"5bad35de",514]],"17745969":[[97,10,"9624734f",522]],"17760003":[[8225,6,"08c45578",426]],"17775525":[[8225,12,"6a8c1dc4",431]],"17881964":[[65,4,"61b12ded",28]],"17994645":[[8225,2,"cc3e338e",213]],"18013090":[[8225,7,"36c9b7b2",491]],"18239909":[[8225,8,"09044169",358]],"18326736":[[8388641,4,"b491da4a",542]],"18386170":[[97,9,"e1743945",511]],"18511599":[[8388641,6,"2296464f",234]],"18514525":[[97,5,"4ec44050",377]],"18832779":[[97,8,"5128925e",521]],"18897163":[[25165857,8,"39f7421f",777]],"18963306":[[8388641,8,"49b113ca",430]],"18967507":[[97,10,"ed24a883",413]],"19048328":[[8225,9,"5bd96bab",657]],"19066538":[[65,6,"6c9e40a2",25]],"19204398":[[8225,8,"c6acaf21",115]],"19261966":[[97,9,"67b0ab92",349]],"19324993":[[67108897,2,"c7ab7e44",587]],"19333131":[[8388641,5,"b0793bc9",206]],"19355597":[[97,10,"a958ac80",374]],"19684740":[[8388641,6,"a04d4947",217]],"19747827":[[97,7,"e08862e8",265]],"19891310":[[8388641,3,"9b55f6ab",474]],"19974580":[[8225,6,"10efc42d",303]],"20248754":[[8388641,4,"445b72eb",493]],"20265095":[[67108897,2,"8adc21d9",523]],"20343502":[[8388641,4,"5a6e4685",460]],"20366274":[[97,8,"e9052833",368]],"20374351":[[8225,7,"6ff21d23",318]],"20563387":[[8388641,5,"a34517e1",411]],"20665527":[[67108897,4,"e7836dc5",452]],"20785975":[[8388641,5,"b30a9111",502]],"21044178":[[8388641,4,"0dd6ce20",272]],"21065189":[[8388641,4,"693262e2",366]],"21113684":[[97,10,"72146e67",440]],"21123811":[[8225,12,"04473ce6",482]],"21140872":[[97,7,"290b37f6",544]],"21175632":[[65,7,"85d94bad",41]],"21187631":[[8225,6,"e62faa43",328]],"21200905":[[67108897,2,"073afea9",401]],"21223277":[[8388641,4,"f49575dd",371]],"21225115":[[97,8,"9b8057d3",491]],"21249921":[[8225,6,"2b0f03b8",411]],"21313376":[[8388641,5,"4368a99b",381]],"21435914":[[8225,10,"816d9750",458]],"21501505":[[8388641,4,"9c1fb52c",338]],"21516908":[[8225,5,"5abff526",459]],"21521304":[[8388641,6,"74ac3082",361]],"21858819":[[8388641,10,"6094f163",384]],"21887175":[[67108897,4,"0f097708",650]],"21947653":[[97,6,"ceaf6dd2",172]],"22061412":[[97,8,"ddefdc6b",346]],"22070401":[[16777313,8,"b3b623bd",817]],"22093873":[[97,8,"3ce07419",299]],"22110647":[[8388641,7,"680902f4",425]],"22160245":[[97,6,"70421c24",360]],"22423493":[[67108897,2,"9372f645",452]],"22510667":[[67108897,3,"be614eb5",301]],"22593417":[[67108897,4,"404a7d04",545]],"22638495":[[97,8,"c2899ab0",413]],"22653490":[[8388641,4,"0714dd54",296]],"22804644":[[97,4,"b6cee3be",311]],"22858242":[[8225,7,"1d5ea594",329]],"22862454":[[67108897,2,"27ea2ee7",145]],"22900219":[[97,8,"9b1c2fc9",475]],"22908820":[[97,7,"8fe3adaf",453]],"22953211":[[67108897,3,"cab40619",189]],"23085002":[[8388641,8,"cea2896f",279]],"23187256":[[8388641,12,"df4c082f",615]],"23204029":[[97,9,"56c58591",361]],"23232295":[[8388641,4,"f7097229",360]],"23338098":[[8225,7,"f483a14f",447]],"23454876":[[8388641,5,"b3180b9c",359]],"23545031":[[67108897,2,"b00680a6",548]],"23603403":[[8388641,8,"3828fb8b",425]],"23649496":[[8388641,4,"f31409d5",535]],"23656668":[[67108897,1,"94baffc8",386]],"23672629":[[8388641,5,"b96fd5f1",551]],"23689428":[[67108897,1,"857729c0",380]],"23693634":[[8225,8,"6688563d",215]],"23732205":[[67108897,2,"0ee35249",540]],"23776077":[[8388641,6,"f5a9bb6c",476]],"23874409":[[8225,7,"14b4949f",229]],"23935886":[[67108897,3,"f864602e",335]],"23971061":[[67108897,2,"d8f7c813",243]],"23995346":[[65,12,"118e6d08",78]],"23998625":[[8388641,5,"ce35e8c9",598]],"24094258":[[67108897,2,"0c28d971",413]],"24151924":[[67108897,3,"26ecfcf2",375]],"24221808":[[8225,9,"8806438f",305]],"24361622":[[67108897,2,"6c2efe87",393]],"24484270":[[67108897,2,"16850125",422]],"24487411":[[67108897,3,"51ed48c5",303]],"24550676":[[97,10,"8ecf12bc",436]],"24672164":[[97,7,"1bd66d9c",332]],"24696097":[[8225,10,"dccc7581",636]],"24701066":[[8388641,5,"112fcaf7",480]],"24799107":[[97,10,"8ece0133",491]],"24842059":[[67108897,1,"6864fee9",377]],"24882256":[[67108897,3,"d352061b",509]],"24943456":[[8225,5,"916ef6f1",196]],"25119460":[[97,6,"129556be",311]],"25132288":[[8225,8,"2843e187",359]],"25165047":[[12321,8,"61ed1b37",243]],"25200959":[[8225,3,"8e2c0a5f",377]],"25341652":[[8388641,4,"8373332e",304]],"25366484":[[97,8,"5ba808a8",286]],"25373678":[[8225,5,"03db7a9f",205]],"25472513":[[12321,2,"83ae36c3",403]],"25586143":[[97,7,"23c0fb36",538]],"25655502":[[65,7,"1fea95f5",29]],"25682811":[[8225,8,"6388f36b",264]],"25793414":[[97,8,"8380a903",564]],"25853045":[[8388641,4,"67981f07",430]],"25862681":[[8225,7,"607c4f29",497]],"25904894":[[8225,9,"d3865459",391]],"25958491":[[8225,7,"b767904a",337]],"26096328":[[8388641,11,"0e6ad994",478]],"26211048":[[8388641,5,"2c4e34da",277]],"26268488":[[8225,12,"92192896",544]],"26304459":[[8225,7,"f12f3263",232]],"26326541":[[8225,5,"06ba698e",370]],"26329679":[[8388641,4,"d2eccb75",210]],"26443791":[[8225,12,"10db789d",467]],"26556950":[[8388641,11,"2c8754d3",639]],"26563200":[[8388641,3,"7cdf8d79",300]],"26593852":[[8225,5,"c9e76ba6",135]],"26692769":[[67108897,3,"68c5dcb6",517]],"26949946":[[8225,9,"e0ec4ed0",521]],"27134689":[[65,9,"79fd4c9c",28]],"27240101":[[8388641,1,"f6562a8e",260]],"27315304":[[8225,9,"052bd57a",144]],"27337596":[[8388641,6,"aa320927",220]],"27346636":[[97,8,"2a682ee5",406]],"27548199":[[8225,8,"27538d1e",506]],"27552504":[[8388641,6,"321c60cb",588]],"27565379":[[12321,5,"2f39904e",465]],"27873305":[[97,10,"e2758e34",377]],"28016193":[[97,8,"a2448e13",246]],"28150174":[[8388641,4,"853a247e",203]],"28240337":[[8225,7,"6175f7d2",302]],"28290705":[[8388641,4,"f75eb6c9",153]],"28400508":[[8388641,8,"e6df693a",508]],"28593363":[[65,5,"016cdbc6",27]],"28677304":[[97,7,"d32c137e",458]],"28776350":[[67108897,2,"588b904b",471]],"28912357":[[8388641,4,"24382ca9",290]],"28981598":[[8388641,9,"a54112c4",335]],"29071332":[[8225,4,"64f670b6",483]],"29085954":[[8388641,1,"92138736",490]],"29095552":[[97,8,"dc0a6f40",204]],"29143726":[[8225,5,"c4aa0748",372]],"29208536":[[8388641,2,"6ee588b7",318]],"29296344":[[67108897,2,"82cf71a2",468]],"29343734":[[97,10,"940aa98f",393]],"29357687":[[67108897,2,"042b16ab",483]],"29357956":[[97,8,"0c423d23",493]],"29455728":[[97,6,"d55ddcd9",161]],"29479265":[[67108897,4,"fed14ef7",441]],"29515122":[[8388641,5,"fff1b293",262]],"29552709":[[8225,6,"c22a8f5b",323]],"29669359":[[8388641,5,"d24ffcca",349]],"29765339":[[8225,7,"3138bc56",317]],"29929832":[[65,5,"a241815a",28]],"29981921":[[8225,5,"50cc16d5",327]],"30010480":[[67108897,3,"a0d44cb9",411]],"30086349":[[97,8,"2952e8a2",368]],"30100551":[[8388641,4,"df446c4d",560]],"30118200":[[67108897,1,"7e17f9b5",421]],"30194529":[[67108897,3,"43b785a0",395]],"30286474":[[67108897,4,"39956872",488]],"30604579":[[8225,10,"6ca7cad7",534]],"30607616":[[8225,3,"35635bc5",565]],"30674956":[[67108897,2,"f90b7cd1",492]],"30691817":[[67108897,1,"d09575dd",192]],"30741334":[[8388641,8,"d7fa0457",302]],"30741503":[[67108897,2,"d471cee2",317]],"30757127":[[97,6,"b9bbfb7c",361]],"30757396":[[8225,8,"a4e75222",264]],"30822527":[[67108897,3,"3f6d81d5",408]],"30864377":[[97,8,"ab736bfd",587]],"31111109":[[97,12,"32c2ea18",438]],"31226177":[[67108897,1,"b8e44503",440]],"31313405":[[67108897,4,"35c27472",549]],"31320433":[[8388641,3,"d537c0a6",363]],"31339260":[[65,3,"fd8a4212",34]],"31385077":[[8225,8,"44414152",241]],"31386180":[[8388641,5,"538bee61",341]],"31437713":[[8388641,4,"e1fd7ee7",251]],"31563350":[[8388641,4,"1aedb9bb",230]],"31632536":[[8225,5,"a5c2d852",335]],"31801517":[[8388641,8,"2e04b10a",634]],"31833038":[[67108897,4,"f23b99a1",493]],"31897444":[[67108897,2,"57b00ea3",344]],"31919988":[[8225,4,"153f546c",462]],"31924889":[[8225,7,"b7ee0163",274]],"32003338":[[8388641,3,"5b8590a0",195]],"32224143":[[8388641,2,"a3b1a0e7",421]],"32302078":[[8388641,6,"9bb099e4",541]],"32355828":[[65,6,"f20cadf0",42]],"32446630":[[8388641,3,"dd4a3899",415]],"32448765":[[67108897,2,"a15331f8",479]],"32485271":[[65,6,"db5f7fc0",26]],"32519092":[[67108865,1,"3d3f9023",26]],"32530043":[[8388641,4,"8df4f980",287]],"32559361":[[8388641,10,"e105981b",474]],"32615065":[[97,12,"6b95043c",619]],"32617464":[[67108897,3,"96f2d93c",449]],"32646477":[[8225,7,"2681ea8c",250]],"32751480":[[65,6,"a1bfbbbc",40]],"32752319":[[97,10,"f40758d9",222]],"32775808":[[97,6,"6cf31b11",412]],"32995007":[[8225,6,"7871f1f9",174]],"32995276":[[67108897,1,"11ffb44b",217]],"33158448":[[8225,7,"f684a2cb",452]],"33198837":[[8225,5,"11e84573",272]],"33236860":[[8225,8,"ef373451",404]],"33413279":[[8225,6,"301700ff",162]],"33541430":[[12321,6,"b09ad5f0",460]],"33574806":[[97,8,"8c8d1c1b",128]],"33652635":[[97,10,"08398e8e",554]],"33691040":[[65,5,"a081aa15",26]],"33698022":[[8225,7,"33e26157",331]],"33776843":[[8388641,9,"8d443492",216]],"33779875":[[8388641,8,"713c3bf6",349]],"33897356":[[67108897,3,"5d61e047",469]],"33909817":[[8388641,1,"d24d5ef9",398]],"33964637":[[97,5,"0745ca34",496]],"33972299":[[8225,6,"9b41cffd",280]],"34031284":[[67108897,3,"7ea76976",502]],"34086406":[[8388641,4,"e5391e30",225]],"34109611":[[8225,4,"f99c4414",140]],"34116027":[[8225,6,"356c649d",204]],"34408491":[[8225,8,"133ee1cb",223]],"34472920":[[67108897,2,"69d2c3b2",142]],"34945480":[[8388641,5,"e70154c4",476]],"34974462":[[67108897,2,"934ae989",524]],"34989413":[[67108897,2,"4471de2a",333]],"35187185":[[97,10,"89b26882",523]],"35306215":[[67108897,2,"0ba1637f",453]],"35606858":[[67108897,2,"111fe8e2",524]],"35752363":[[65,5,"461ce8c4",43]],"35772782":[[8388641,5,"7bf5bdba",396]],"35809262":[[97,6,"6ae51855",230]],"35952884":[[8225,12,"9cdf9e56",434]],"36076683":[[8388641,5,"6edf7ab1",232]],"36256625":[[97,8,"d29c4607",203]],"36407615":[[8225,7,"2005c6ea",206]],"36429703":[[67108897,2,"7d5da1a9",465]],"36757171":[[8388641,4,"fd29f7e5",223]],"36768783":[[67108897,2,"e10d06f3",334]],"36776089":[[8388641,2,"8ea9937a",232]],"36841733":[[97,6,"1ae90b32",410]],"36857073":[[8225,10,"ad641978",398]],"36898537":[[8225,6,"258d7e64",564]],"36953371":[[8225,6,"4f0f7808",333]],"37038993":[[12321,2,"21b96eee",145]],"37057012":[[97,7,"5cc0701c",235]],"37057743":[[8388641,3,"487e79b8",264]],"37129797":[[67108897,2,"a96c70cc",561]],"37164373":[[8388641,4,"ff99d753",388]],"37192109":[[8225,7,"5f5217af",414]],"37261776":[[97,8,"f691f52b",586]],"37279508":[[8388641,4,"60824481",444]],"37337327":[[67108897,2,"5f23d62b",467]],"37354507":[[67108897,2,"35dcc3aa",319]],"37414347":[[67108897,2,"c22f9a26",505]],"37421579":[[65,3,"1f1128fb",31]],"37440988":[[97,12,"09f104e8",447]],"37474917":[[8225,5,"f0645ba1",170]],"37649320":[[8388641,2,"81bd17fb",343]],"37663536":[[97,9,"ffbe7da4",545]],"37675907":[[12321,5,"590dfaac",467]],"37880706":[[67108897,2,"a8216da7",301]],"37910722":[[8225,10,"b84e8c84",432]],"37926346":[[8388641,4,"e5839abb",207]],"37993923":[[8225,6,"b599355b",324]],"38026562":[[8388641,8,"d0280eab",505]],"38030232":[[67108897,4,"63ea4255",501]],"38148100":[[8225,5,"7efb30ff",289]],"38180759":[[8388641,4,"971c61e0",252]],"38250531":[[8388641,5,"d80d7b01",484]],"38273745":[[8388641,4,"b902c618",391]],"38342335":[[67108897,3,"c68864cd",519]],"38354937":[[8225,9,"ff57d109",206]],"38406364":[[67108897,2,"fe6d36e2",200]],"38495396":[[8388641,6,"db72fed4",403]],"38502358":[[67108897,3,"b6c90698",474]],"39030163":[[8388641,8,"27726beb",431]],"39064822":[[67108897,2,"e217049a",488]],"39139935":[[8388641,5,"85fc8ab6",297]],"39272762":[[8388641,8,"8f867d84",513]],"39402797":[[8225,10,"7d681f16",353]],"39475024":[[8225,11,"c856de92",548]],"39477584":[[8225,10,"a0755b55",177]],"39512984":[[97,9,"e60f035c",343]],"39528955":[[67108897,2,"ec28b7d8",430]],"39622156":[[8388641,3,"40856c20",445]],"39752820":[[67108897,2,"e31ea3a8",479]],"39765958":[[8225,8,"ce7fd5ba",209]],"39823987":[[8225,8,"e68e5a01",423]],"39880350":[[67108897,2,"ed219496",194]],"39964797":[[12321,4,"a4c3c668",401]],"39972129":[[8388641,2,"aedce942",410]],"39987164":[[8388641,4,"a1a5b7f9",489]],"39998992":[[67108897,2,"d0c8533c",422]],"40080312":[[97,9,"29ab66f7",555]],"40101111":[[97,10,"f44a4bc4",505]],"40173854":[[65,5,"fc98641b",49]],"40216089":[[67108897,2,"8629ad3a",394]],"40390147":[[8388641,4,"6af96dd9",283]],"40391316":[[97,5,"7c0b1f76",102]],"40418351":[[97,8,"29f0ebfc",388]],"40424929":[[8388641,3,"a4849fc9",201]],"40509732":[[8225,7,"72f85cb7",402]],"40529384":[[8225,7,"8280764e",362]],"40636712":[[97,8,"f8ed2d22",376]],"40669071":[[67108897,3,"5816adf0",387]],"40854197":[[97,8,"eba3cb74",315]],"40908371":[[8225,9,"4ed7cacc",339]],"41147577":[[8388641,7,"b42b7314",381]],"41209827":[[97,8,"5b5234bb",510]],"41232647":[[97,9,"3a84f736",429]],"41248270":[[67108865,3,"88d64ee1",10]],"41302052":[[67108897,4,"c52f9bd2",344]],"41309158":[[8388641,4,"cc16a551",377]],"41375811":[[8388641,4,"a02fd1ae",512]],"41436536":[[97,6,"8ae0fe09",165]],"41462083":[[65,7,"079b6acf",29]],"41463181":[[67108897,3,"23daee61",417]],"41517789":[[8225,11,"b21b8a74",313]],"41517968":[[97,6,"eca1de2a",333]],"41544074":[[65,4,"b4c59bf6",43]],"41578483":[[97,1,"adabbfcf",423]],"41659072":[[8225,8,"8826d3eb",458]],"41685633":[[97,10,"86591dd9",478]],"41721210":[[97,8,"9ef7fff4",243]],"41999284":[[67108897,1,"9d558752",326]],"42110604":[[8225,5,"fc91dd51",341]],"42160203":[[8388641,4,"00b1b67d",557]],"42216237":[[8225,8,"7969b26f",259]],"42230449":[[8388641,1,"129c9e1b",258]],"42291297":[[8225,8,"b3d54b40",494]],"42421606":[[8388641,4,"2de10aba",359]],"42566602":[[12321,6,"5ef37ef5",272]],"42589641":[[8388641,4,"1367e885",481]],"42632209":[[8225,12,"47a1b831",500]],"42717221":[[97,7,"9bd28452",780]],"42752141":[[8388641,4,"070eaf72",188]],"42810973":[[8225,7,"09e0ec69",202]],"43047672":[[8388641,12,"9f97bb00",408]],"43202238":[[8225,7,"a54ea1d8",450]],"43228023":[[97,12,"cecbeb44",461]],"43366227":[[8225,7,"01d1e2ff",404]],"43378048":[[97,12,"2a971fbb",298]],"43385557":[[8225,5,"aafa8533",135]],"43387895":[[97,8,"24501eed",510]],"43490025":[[8388641,1,"5e97a070",482]],"43735670":[[67108897,1,"35d842ef",321]],"43886072":[[67108897,2,"0b815a87",439]],"43892408":[[97,7,"8e14b9e8",263]],"43925870":[[8225,7,"17c4c236",225]],"43932460":[[8225,7,"df2ed0c1",280]],"44035031":[[8225,6,"6e490107",336]],"44097050":[[67108897,3,"aa156bed",472]],"44155002":[[8225,4,"9a066352",200]],"44311445":[[8388641,5,"2e2feacc",642]],"44373896":[[97,8,"f8405030",245]],"44405066":[[8388641,7,"dc492041",369]],"44505297":[[8388641,6,"d9007548",349]],"44508094":[[8225,8,"030566a9",398]],"44509529":[[97,5,"ec6d74fe",435]],"44852429":[[8225,8,"ffbdcd22",406]],"45002991":[[67108897,3,"fea83197",374]],"45014450":[[16777313,10,"af0310bf",831]],"45037489":[[8225,8,"5289fa7e",201]],"45170821":[[97,8,"adba342c",249]],"45215453":[[8225,7,"a266a6ab",171]],"45231177":[[65,5,"e32521db",54]],"45298492":[[8225,5,"9e40393a",205]],"45349196":[[97,9,"61bfb1fe",517]],"45379225":[[8225,7,"877c04c8",147]],"45462149":[[67108897,2,"f727372f",209]],"45500495":[[8225,6,"ed4991da",171]],"45533023":[[8388641,5,"b6243d25",428]],"45627618":[[25165857,7,"1fce1c4c",836]],"45742626":[[8388641,6,"4f988733",320]],"45815891":[[8193,7,"0c4a9a74",31]],"45819647":[[67108897,3,"8f8f102d",491]],"46132282":[[8225,6,"7223cae3",170]],"46195773":[[8225,6,"3d52a899",264]],"46241344":[[67108897,2,"f5f4f962",486]],"46354113":[[97,4,"5f26a745",329]],"46696593":[[65,6,"311c4c5c",31]],"46724542":[[67108897,2,"422016c5",477]],"46759931":[[97,8,"5c2655aa",240]],"46772449":[[8388641,4,"56ceadce",314]],"46871387":[[8388641,4,"c00116d0",273]],"46895036":[[8388641,1,"9740fb91",354]],"46935289":[[67108897,2,"6cf9dc10",554]],"46947713":[[67108897,3,"a009c48d",462]],"47017574":[[8388641,10,"1bdfb9b8",459]],"47158777":[[67108897,2,"7be4d49c",500]],"47349116":[[8388641,4,"75400c1d",475]],"47363932":[[67108897,2,"250b7ac1",417]],"47387961":[[8388641,4,"58d30068",356]],"47395382":[[8225,5,"0a077ac8",126]],"47421985":[[8225,6,"f9ed0e85",202]],"47506081":[[8388641,3,"41565e11",189]],"47579719":[[8388641,3,"ec23262f",157]],"47611119":[[97,5,"b5dd8d82",385]],"47674738":[[8225,6,"cff86fc5",454]],"47737087":[[97,6,"cc290dfb",242]],"47805931":[[8388641,3,"c33d37f7",136]],"47910940":[[67108897,4,"9a952c8c",428]],"47946130":[[67108897,4,"1ad63326",530]],"48009503":[[8388641,4,"a4870c56",238]],"48063985":[[97,6,"75879e76",634]],"48068378":[[67108897,1,"b07260e3",324]],"48156348":[[97,6,"783c94d5",489]],"48370501":[[8225,7,"7625fa9e",194]],"48424886":[[97,7,"a9599268",473]],"48589580":[[67108897,3,"b09f3111",584]],"48608796":[[8388641,1,"031b7bb9",436]],"48658295":[[97,8,"c61491ff",536]],"48736598":[[67108897,3,"224697b5",443]],"48739166":[[8388641,4,"bf7b78d3",394]],"48791583":[[65,8,"44354eef",40]],"48815792":[[67108897,2,"34284475",492]],"48891960":[[8225,10,"7853f6f5",452]],"48905153":[[8388641,4,"c81f58b7",404]],"48928529":[[8388641,1,"4fed764a",278]],"48995978":[[8388641,8,"9840d83e",310]],"48996569":[[97,7,"db92ccdb",350]],"49032236":[[8388641,10,"bc296f91",222]],"49105782":[[67108897,3,"6fd32ee4",256]],"49121795":[[8388641,4,"6213cbc2",418]],"49195710":[[8388641,3,"59d22e9c",325]],"49202162":[[67108897,3,"21ae1637",455]],"49202331":[[8388641,11,"f6d553e9",426]],"49221191":[[8388641,4,"fc67f08d",369]],"49352945":[[97,9,"73a17414",461]],"49389523":[[8225,8,"75f23bbe",232]],"49456901":[[8388641,5,"49663368",462]],"49513164":[[97,5,"94103483",157]],"49597193":[[97,6,"034ad87e",339]],"49678559":[[8388641,4,"b8c62252",342]],"49725936":[[67108897,3,"7e39bacf",495]],"49820233":[[97,8,"ecb06a1f",440]],"49847524":[[67108897,2,"3f84d841",108]],"49868263":[[97,6,"c68c9935",364]],"50065971":[[8225,7,"cfbaf7ab",511]],"50091196":[[12321,2,"1420e3fb",245]],"50237654":[[97,8,"7f308b3c",427]],"50260683":[[8388641,4,"ba808556",384]],"50277355":[[67108897,2,"eb549efd",488]],"50278554":[[8225,9,"27e5877b",378]],"50282757":[[97,6,"3e9b61a6",305]],"50321796":[[8225,6,"62658660",255]],"50449881":[[8388641,5,"55ba8360",253]],"50588353":[[67108897,2,"118d7e0c",472]],"50608164":[[97,8,"422f54e6",411]],"50669347":[[67108897,2,"3ce5ebe0",489]],"50750868":[[67108897,3,"07c1b7ba",482]],"50756327":[[67108897,2,"bd48ea83",410]],"50789693":[[8388641,2,"68c4805e",399]],"50793215":[[12321,7,"46ffbb37",497]],"50907446":[[97,6,"f2e702e8",418]],"50954680":[[8225,8,"986c8e8d",507]],"51011872":[[67108897,2,"c251b2ad",388]],"51447164":[[8225,10,"798a0e52",504]],"51476410":[[67108897,2,"82d4715b",418]],"51497409":[[8388641,3,"d73362c9",503]],"51543904":[[8388641,10,"80c120dd",574]],"51570882":[[97,10,"903061a0",495]],"51735257":[[8388641,4,"49d12e17",314]],"51777272":[[97,7,"c1ba7f60",424]],"51788412":[[97,10,"bffabfc8",376]],"51828629":[[65,5,"ca31ed50",55]],"51960178":[[8388641,4,"544cca28",154]],"52031567":[[97,6,"f98a8bac",123]],"52145422":[[8225,8,"1cc2fabc",466]],"52323874":[[8388641,3,"a816ec97",294]],"52352005":[[8225,9,"be3e876a",122]],"52558805":[[8388641,3,"bd4d1f80",283]],"52615248":[[67108897,2,"04b22a9c",315]],"52639377":[[8225,4,"3cc538ed",217]],"52653092":[[8388641,1,"d92448b3",614]],"52687916":[[8225,9,"2fbcec6c",186]],"52698008":[[67108897,2,"da2e0aaf",457]],"52709508":[[8225,7,"84505c1c",501]],"52711246":[[8225,7,"ebe0e42f",459]],"53244294":[[8388641,4,"7b7e5781",459]],"53262004":[[97,7,"43cc9156",565]],"53315891":[[97,10,"df810237",625]],"53325667":[[8225,5,"8afe09ac",331]],"53334641":[[8388641,4,"7a16ce78",466]],"53389254":[[8225,5,"2a7e5b7c",569]],"53413628":[[67108897,2,"4c312209",169]],"53451824":[[8225,7,"cd139c2f",379]],"53539634":[[65,6,"bc1f893b",38]],"53701457":[[8388641,7,"b5603420",341]],"53714009":[[8225,6,"afc75134",184]],"53950487":[[8225,6,"f4165d2a",477]],"53981499":[[8225,6,"75669bfc",177]],"54048462":[[8225,8,"66762015",101]],"54082269":[[8225,10,"0b378fee",442]],"54178659":[[67108897,3,"ed96dec0",595]],"54191698":[[8388641,2,"87c69dc9",507]],"54358015":[[8388641,4,"1c2ab2db",280]],"54366836":[[8388641,1,"693008e6",444]],"54401832":[[65,9,"b14cc853",56]],"54541900":[[65,4,"b305269f",31]],"54622031":[[65,6,"bdc7ac8a",34]],"54702678":[[97,12,"9236c7b9",368]],"54719828":[[8388641,4,"5ce27110",275]],"54752875":[[65,7,"901fe2a2",35]],"54757758":[[97,4,"14ab9ea7",295]],"55067058":[[8388641,5,"9d9dd232",203]],"55171412":[[97,7,"d8590ed0",342]],"55285840":[[8388641,4,"d6f8f79d",502]],"55470553":[[8388641,4,"99504845",408]],"55615891":[[97,8,"37ad489b",160]],"55727845":[[8388641,2,"3568f621",263]],"55863245":[[12321,3,"984cb34f",204]],"55888045":[[8388641,5,"8828e4cb",316]],"55935416":[[8388641,1,"0497e495",142]],"56051086":[[8388641,2,"e8426489",468]],"56292140":[[8388641,3,"7e2bac2a",316]],"56337500":[[8388641,3,"992bb0ab",578]],"56413937":[[65,6,"c59131e4",39]],"56532353":[[97,12,"2ef872ef",612]],"56638325":[[8388641,4,"e9486fd9",379]],"56655675":[[97,10,"f5747e8d",522]],"56768355":[[8225,9,"16abc74e",285]],"56832966":[[8388641,5,"62259052",572]],"56840427":[[8388641,4,"26dd1e7b",402]],"56907389":[[65,5,"c799fca6",45]],"56910167":[[8388641,10,"6d60b9ae",114]],"57031794":[[8388641,5,"6656e226",346]],"57043117":[[8388641,3,"2fc4a9d1",303]],"57282724":[[67108897,3,"cf9529d0",589]],"57288064":[[8225,6,"6d941bc4",483]],"57314798":[[8388641,1,"31adadfa",683]],"57450198":[[8388641,7,"a25ac6f6",409]],"57477163":[[97,5,"705f10a6",448]],"57594700":[[97,6,"2e529805",238]],"57707471":[[8388641,6,"96976d4f",435]],"58004362":[[67108897,2,"52bc14a2",425]],"58058134":[[8388641,1,"2bf1ce98",273]],"58069384":[[8388641,5,"da2d509b",470]],"58147549":[[97,6,"dcfb1535",94]],"58293343":[[97,8,"883fbf5a",291]],"58332301":[[97,8,"fbac8382",374]],"58468105":[[97,10,"e5919829",508]],"58481572":[[97,6,"4b7654fd",283]],"58504745":[[8388641,4,"64972b7f",339]],"58528964":[[65,3,"058ac2a8",32]],"58600555":[[8388641,5,"beb623d1",641]],"58601383":[[97,10,"24ccd369",148]],"58672736":[[8225,8,"f28a9e31",399]],"58699500":[[67108897,2,"8d513eec",511]],"58712976":[[8388641,4,"4dbd10ff",258]],"58811192":[[67108897,2,"7f883da2",531]],"58820923":[[8388641,9,"a39fddef",558]],"58859575":[[97,6,"58898c8e",271]],"58901502":[[8225,3,"0de2e34b",368]],"59036972":[[65,4,"ab64a540",34]],"59071624":[[8388641,4,"f4996c68",503]],"59123194":[[8225,8,"66492ef4",375]],"59170782":[[8388641,3,"5b4e4ecf",487]],"59208943":[[8388641,4,"4864b36b",386]],"59255742":[[97,10,"26461aac",508]],"59479050":[[8388641,3,"a010b41a",326]],"59531356":[[97,6,"b6bf4846",467]],"59537380":[[67108897,2,"e4a2bbb3",404]],"59627393":[[8388641,4,"01a835cf",416]],"59642500":[[97,8,"fa5ddca4",388]],"59644128":[[67108897,2,"3e60b2d9",372]],"59771339":[[8225,7,"67a1f040",316]],"59822133":[[8225,9,"df82cffd",502]],"59843383":[[8225,10,"7ba4e737",487]],"59859086":[[67108897,2,"5a376a5f",279]],"59934749":[[67108897,2,"d3e3af38",526]],"59969392":[[8225,6,"f1242cd9",119]],"60025883":[[67108897,4,"d875e051",673]],"60181553":[[8388641,1,"6d496427",188]],"60195675":[[8388641,7,"af006a0d",404]],"60279710":[[67108897,3,"1d9b605b",508]],"60292055":[[67108897,2,"c9cda639",375]],"60303245":[[67108897,1,"464d311f",483]],"60493189":[[97,8,"260c1b7d",266]],"60634565":[[8225,6,"a056d7b9",206]],"60645181":[[8388641,4,"cbca0fd6",171]],"60800381":[[8225,5,"04b93612",165]],"60992105":[[8225,8,"0073fa47",235]],"60992364":[[8388641,5,"520c5f04",470]],"61204971":[[97,6,"60d256b8",222]],"61248471":[[8388641,6,"706a5810",477]],"61307542":[[8388641,2,"f22e125c",506]],"61344030":[[8388641,4,"5a28f8cb",332]],"61399402":[[8388641,4,"2bfa937a",504]],"61665245":[[67108897,3,"e6b8a45f",552]],"61668670":[[67108897,2,"0b87d7e5",470]],"61888819":[[67108897,2,"186a0a21",553]],"62000467":[[67108897,2,"39177c52",458]],"62070231":[[8388641,5,"df598dbb",208]],"62111090":[[97,7,"8ff7c2aa",475]],"62242678":[[8225,12,"0ab98cee",573]],"62517849":[[8388641,4,"d97b6781",514]],"62541668":[[8388641,12,"69860a92",626]],"62560742":[[8225,2,"b1012262",260]],"62624486":[[97,8,"9e6a73f9",197]],"62709239":[[8388641,3,"b5c87178",416]],"62873545":[[97,12,"3f204560",156]],"63101919":[[8225,6,"20f51b49",490]],"63288573":[[67108897,1,"2b70f9e1",254]],"63364266":[[8225,5,"d4e7085f",321]],"63410069":[[12321,6,"7ec5a348",321]],"63422098":[[8225,9,"2e55253f",148]],"63465535":[[8225,6,"82c8198c",426]],"63504681":[[8388641,4,"dda53992",519]],"63519819":[[97,1,"bd921ece",361]],"63533837":[[8225,7,"c03cd5d0",447]],"63612442":[[8225,7,"4ac42ed5",323]],"63731062":[[8225,7,"dbd98407",437]],"63746411":[[8388641,4,"5a66a35e",320]],"63767246":[[8388641,8,"953cb386",550]],"63813056":[[67108897,3,"496f5873",220]],"64245689":[[8388641,3,"51e7b2af",285]],"64332231":[[8388641,8,"84244306",288]],"64414267":[[8388641,4,"d0816b28",607]],"64454614":[[67108897,3,"b3f04491",509]],"64463828":[[97,8,"7e3dc8ae",124]],"64514892":[[67108897,2,"ab22791f",404]],"64554883":[[8388641,6,"9af5dab2",261]],"64599569":[[97,9,"615741b5",406]],"64635042":[[8225,6,"17b35202",444]],"64655485":[[97,7,"a78bb69f",328]],"64689404":[[8388641,6,"5a1e63a2",263]],"64880894":[[8225,6,"a0ec8538",247]],"65170459":[[67108897,2,"106a48b8",304]],"65172015":[[97,10,"bec676ba",567]],"65285459":[[67108897,3,"7965cecb",297]],"65301952":[[8388641,4,"5e0093e0",310]],"65305468":[[8388641,1,"e2918e45",498]],"65330383":[[67108897,4,"0235c629",432]],"65536818":[[12321,5,"ad337ae7",440]],"65563871":[[67108897,1,"0a26eac0",237]],"65676461":[[8388641,4,"02e1dade",386]],"65741786":[[67108897,2,"60b5a7f4",359]],"65749035":[[8225,7,"b4ec761f",168]],"65884091":[[8388641,4,"ea8ef8d9",163]],"65961683":[[8225,5,"a887ba86",357]],"66011101":[[8388641,4,"2d5108d3",464]],"66015185":[[67108897,2,"a4e59a78",271]],"66023650":[[67108897,3,"226e46a7",509]],"66141736":[[8225,6,"2a0cfa7d",453]],"66165755":[[8225,8,"5f22a324",332]],"66235877":[[97,5,"67329864",314]],"66393507":[[67108897,2,"80b9d0b3",460]],"66403530":[[67108897,4,"591f3700",416]],"66506689":[[8388641,4,"05ea6ca2",226]],"66523544":[[8388641,10,"726a7e2a",213]],"66547759":[[8388641,8,"9531db64",386]],"66698383":[[8225,9,"8bbae8f4",293]],"66736884":[[67108897,2,"4be3bdcf",605]],"66818682":[[8225,6,"ca837dbd",237]],"66863374":[[67108897,2,"cde913c0",501]],"66870733":[[67108897,2,"06c549a0",512]],"66889139":[[65,7,"7f9b388c",44]],"66970002":[[8388641,5,"8f7faa9d",484]],"66976526":[[8225,8,"783c379d",270]],"67030233":[[8225,10,"677e82cd",561]],"67073561":[[67108897,2,"78689530",196]],"67098114":[[8225,10,"3c338360",515]],"67173574":[[8388641,5,"150f9285",489]],"67231737":[[67108897,2,"6e97a05f",422]],"67508932":[[8225,10,"4563af4f",579]],"67556500":[[12321,4,"d879be0d",317]],"67598234":[[67108865,3,"6084d839",11]],"67647362":[[67108897,2,"f3fade00",399]],"67680512":[[67108897,2,"bc91e259",589]],"67712104":[[67108897,2,"2c85482d",498]],"67865534":[[25165857,4,"2623f0b2",694]],"67904682":[[8225,8,"091bfbfd",350]],"67926903":[[8388641,7,"026b586a",569]],"67985943":[[97,7,"3e60579b",193]],"68084557":[[8225,7,"3468bf34",321]],"68124775":[[8225,6,"c52992c0",141]],"68295149":[[67108897,4,"5d776685",559]],"68319538":[[8225,5,"eb85a38a",380]],"68396121":[[8388641,9,"47c118e0",445]],"68431965":[[12321,7,"b51aca65",581]],"68507541":[[97,7,"b4c85989",438]],"68597372":[[8388641,4,"66faa61d",335]],"68618157":[[8388641,4,"f4f969a9",403]],"68745629":[[97,8,"9ee24267",212]],"68836428":[[8388641,3,"0ee4fc2e",302]],"68934651":[[67108897,5,"83cc3417",541]],"68987122":[[67108897,4,"f38c2b8f",449]],"69031175":[[8225,7,"2c68e664",425]],"69058960":[[8388641,1,"789bf8fc",536]],"69069911":[[8388641,4,"38fc4029",208]],"69073023":[[67108897,3,"f5d00e2f",475]],"69121954":[[67108897,2,"6313fd83",479]],"69170557":[[8388641,9,"9f13fa80",403]],"69394324":[[97,10,"ed904d9f",504]],"69461394":[[8225,9,"8679e3c8",173]],"69514125":[[8225,8,"dedf92e6",252]],"69610924":[[8388641,3,"9453f090",140]],"69757518":[[8388641,6,"e37c9452",412]],"69840739":[[8388641,5,"4ca412f0",480]],"69946549":[[97,8,"770255da",440]],"70252926":[[8225,7,"e8b0a0c7",448]],"70369116":[[67108897,2,"ffcc99cf",433]],"70583986":[[8225,6,"d904b733",331]],"70681994":[[65,3,"512081ce",36]],"70771599":[[8225,8,"5a02edbc",454]],"70780151":[[8225,8,"b9582bc0",328]],"70875686":[[67108897,4,"4141cbdd",451]],"70902743":[[8225,8,"dcbaeffe",379]],"70913714":[[8225,4,"d740604a",408]],"71068247":[[8388641,3,"448ef9ef",219]],"71095768":[[67108897,2,"b49b4045",578]],"71166481":[[8388641,3,"8ac1df31",501]],"71384012":[[67108897,2,"9a7b4bf2",306]],"71594310":[[8388609,4,"9908807a",18]],"71612253":[[8388641,5,"7ec0cde8",592]],"71616908":[[97,7,"88866ee7",193]],"71628381":[[97,7,"1a47c5f5",295]],"71791814":[[67108897,1,"66cb4c6c",554]],"71921856":[[8388641,4,"45e38a2b",457]],"72006609":[[67108897,2,"19ea8d53",455]],"72167543":[[8388641,4,"b09da763",414]],"72218246":[[67108897,2,"30aff786",509]],"72228247":[[67108897,1,"5fab7b04",398]],"72330894":[[67108897,3,"349b545b",553]],"72336818":[[67108897,2,"46c251f1",125]],"72378329":[[97,8,"2c00e49f",401]],"72402069":[[16785441,10,"88938b58",860]],"72529749":[[67108897,3,"42c7678f",288]],"72664875":[[97,10,"0dd5c7c6",493]],"72813401":[[67108897,2,"0acce281",592]],"72869010":[[65,6,"359b81ff",53]],"72896720":[[8225,8,"7fc8e6bb",293]],"72926163":[[97,7,"7845ba59",318]],"72959823":[[97,5,"bb929c8c",130]],"73079836":[[8225,6,"5fa219d0",459]],"73285669":[[97,5,"41b25523",173]],"73289035":[[8388641,4,"5682254d",454]],"73309655":[[67108897,2,"298d90ad",495]],"73341839":[[67108897,2,"0d3ca68b",343]],"73347079":[[8388641,4,"af230275",223]],"73445448":[[8388641,8,"1c2f5a5b",327]],"73452089":[[97,8,"0f635f5c",337]],"73483491":[[8225,8,"a759e859",224]],"73539069":[[67108897,1,"06dc21fe",371]],"73580471":[[8225,7,"7e96053b",338]],"73639099":[[67108897,1,"81f68e86",459]],"73659078":[[8388641,4,"30f539a2",284]],"73887236":[[8388641,4,"434f8f35",311]],"73964868":[[8388641,5,"0347e51a",161]],"74009824":[[97,6,"3c455348",384]],"74157028":[[97,8,"7c89907e",171]],"74163487":[[67108897,2,"9d98107e",441]],"74168099":[[8225,6,"f6b8b32a",249]],"74294676":[[8388641,4,"0491769c",235]],"74371660":[[8388641,7,"2c205695",336]],"74393852":[[8388641,4,"a7aa22a8",641]],"74416224":[[8388641,3,"a79bf1fa",176]],"74506079":[[97,10,"27e3a159",470]],"74583607":[[97,6,"c6989208",472]],"74586817":[[8225,8,"839a3fd7",459]],"74593218":[[8388641,4,"4c31b926",232]],"74703140":[[65,6,"aa501c3b",32]],"74711057":[[97,8,"9d21bfcb",250]],"74752631":[[67108897,2,"b71b9c3f",475]],"74822425":[[97,10,"2ce9efcb",482]],"74860293":[[8225,8,"1fb9e05e",221]],"74892653":[[8225,10,"c6b2326d",677]],"74937659":[[67108897,2,"ed84e9d2",519]],"74974229":[[67108897,2,"635f0da1",467]],"74997493":[[67108897,4,"861436e1",462]],"75119040":[[67108897,3,"a26835c0",347]],"75147529":[[67108897,2,"186955b3",391]],"75253697":[[8388641,6,"277b4ff2",268]],"75286621":[[97,9,"bc5a45e9",270]],"75326861":[[8225,7,"bcdd4f1b",321]],"75367227":[[8388641,3,"c4197a35",477]],"75380687":[[97,8,"99ee37ea",408]],"75433814":[[8388641,8,"67f95c95",394]],"75452921":[[67108897,2,"859c88d7",398]],"75574498":[[8388641,4,"daa52dd1",497]],"75620895":[[8388641,4,"bc936147",264]],"75676192":[[8225,9,"5f703e50",405]],"75779210":[[8225,8,"d8316797",263]],"75797046":[[8388641,4,"7b6feb7f",199]],"75840616":[[8388641,4,"bccf6d17",298]],"75906310":[[97,10,"3350b384",518]],"75923050":[[97,6,"8f96b592",361]],"75988594":[[8225,5,"be678df7",376]],"75991898":[[8225,5,"fe2a4af5",171]],"76067258":[[8388641,4,"80289e9a",406]],"76145142":[[67108897,3,"db270aa8",394]],"76232522":[[67108897,2,"5bb74121",269]],"76263644":[[97,10,"bbb6838f",524]],"76359406":[[8225,5,"582c4d80",338]],"76372778":[[8388641,4,"643311bb",229]],"76419637":[[8388641,4,"794e79e4",423]],"76471944":[[8225,8,"fe4d3835",384]],"76547525":[[8225,6,"65e57883",320]],"76589815":[[8388641,3,"1e93009b",394]],"76614340":[[97,6,"9829ca96",361]],"76685519":[[67108897,2,"09d8bfb1",396]],"76774528":[[8225,8,"c77d619c",298]],"76815942":[[97,1,"bd5e2525",441]],"76891401":[[8225,5,"43a7b999",179]],"76913983":[[8225,6,"f06682ed",175]],"77058170":[[67108897,2,"e7ae13a6",246]],"77075360":[[8225,5,"236f9575",566]],"77092311":[[8225,5,"c06e999a",552]],"77102944":[[67108897,1,"18773406",517]],"77205367":[[8388641,3,"a42a9745",549]],"77307161":[[67108897,1,"fd1b471f",339]],"77334267":[[8388641,5,"a368c31e",127]],"77506119":[[8225,5,"1cee64b0",303]],"77610772":[[67108897,2,"bbf511ed",401]],"77631175":[[8388641,4,"eda97b9a",210]],"77637979":[[67108865,2,"b0b4ca3c",10]],"77693536":[[97,1,"df88834b",467]],"77799846":[[8388641,8,"dbb20f0a",428]],"77967790":[[67108897,3,"525b1249",618]],"78084378":[[97,5,"43cb25b0",385]],"78144171":[[8388641,7,"968dd225",408]],"78156759":[[8388641,3,"0a5662d7",238]],"78225596":[[67108897,2,"439c8a59",534]],"78229193":[[8225,6,"e40ecb17",395]],"78437364":[[67108897,3,"5a89ea28",205]],"78512663":[[97,9,"e7c9d285",448]],"78625448":[[8388641,1,"129c9e1b",258]],"78734254":[[97,4,"f6c75d68",375]],"78876707":[[8388641,4,"e76852e8",555]],"78917791":[[67108897,2,"11fbb796",434]],"79016563":[[67108897,2,"0b0ca1d3",443]],"79130389":[[67108897,2,"a321ee99",444]],"79206925":[[97,7,"3831f4cc",498]],"79229522":[[97,8,"f93272aa",279]],"79266769":[[67108897,4,"022d576f",468]],"79559912":[[8388641,6,"0f941520",469]],"79606837":[[8225,4,"fbd497ba",370]],"79656239":[[8225,6,"ae05f1b8",443]],"79747096":[[8388641,2,"1611f879",475]],"79864860":[[97,9,"dd627a11",642]],"80032567":[[8225,7,"1b8c7f5c",193]],"80071763":[[97,5,"c5e215c0",315]],"80108118":[[8225,7,"258f627f",198]],"80117527":[[8388641,7,"f1211ecf",210]],"80159717":[[8225,7,"c7a9a40a",219]],"80321197":[[8225,8,"3f6cb1e4",220]],"80516007":[[65,4,"9387ffa6",34]],"80532587":[[97,4,"07268850",350]],"80666118":[[8225,8,"dba687f4",328]],"80696379":[[8225,7,"cef9eca7",358]],"80727036":[[65,5,"31ebcefa",51]],"80764541":[[8388641,4,"7642a90a",202]],"80773359":[[8225,12,"7534b236",538]],"80796456":[[8388641,4,"ceee0f5a",307]],"80889750":[[97,8,"e8bfc75a",341]],"80896940":[[16785441,10,"6caea4c7",897]],"80949182":[[8225,8,"27a8a110",578]],"81003500":[[97,6,"aa8dedc2",247]],"81020646":[[8225,8,"1dbeaab3",209]],"81122844":[[8388641,3,"fca0a015",358]],"81197327":[[97,5,"e241b324",205]],"81330115":[[8388641,3,"7f3286e0",199]],"81566151":[[97,7,"0cd60b4a",319]],"81612598":[[65,5,"27be8657",55]],"81846453":[[12321,3,"e669713f",334]],"81927732":[[8388641,6,"97034375",562]],"81983656":[[8225,7,"4b53bd01",549]],"81997228":[[97,10,"920c69a2",473]],"82044279":[[8225,7,"29782dd7",528]],"82308875":[[8388641,7,"1b3f8537",412]],"82315403":[[97,10,"59a32141",632]],"82566662":[[67108897,3,"57abb650",439]],"82633039":[[8388641,4,"0fe1caed",357]],"82697249":[[8388641,4,"42015f59",357]],"82734805":[[97,11,"6d4b7bf8",482]],"82944432":[[8388641,4,"86c673a7",199]],"82956492":[[97,7,"d3a5fba3",98]],"83121692":[[97,8,"aa0778b3",273]],"83152482":[[67108897,2,"3f1d4497",550]],"83283063":[[8225,8,"16976398",502]],"83519853":[[8225,5,"b3b81890",409]],"83531441":[[8388641,3,"91fdcc92",470]],"83743222":[[97,4,"3af55fbc",483]],"83755611":[[8225,8,"e58c27a3",434]],"83810690":[[8225,5,"5cae9860",153]],"83866861":[[97,8,"8e896ca2",508]],"83994433":[[8225,8,"dffddb04",177]],"84013237":[[8388641,4,"7168b640",199]],"84025439":[[8388641,12,"68e54f94",544]],"84040113":[[8225,6,"703b8ad3",467]],"84058253":[[97,5,"ece378ee",459]],"84121193":[[67108897,2,"7c7d7c25",487]],"84124261":[[8388641,1,"8c32c0ab",229]],"84224627":[[8388641,2,"e8dd669d",321]],"84243274":[[97,8,"171401a7",391]],"84271823":[[67108897,2,"924cb35e",424]],"84305651":[[8225,8,"4de0d8f3",462]],"84401683":[[8388641,3,"a997f0b1",356]],"84417082":[[8388641,4,"3edcc1d8",243]],"84433295":[[97,12,"ae1b93f7",305]],"84569886":[[16777313,10,"13e010d9",806]],"84664085":[[8225,10,"f09102e8",498]],"84687358":[[97,8,"dc8a2861",342]],"84766279":[[8225,5,"85a5ade5",208]],"84988419":[[97,6,"f72bc8f1",419]],"85004150":[[8388641,7,"1a994b58",572]],"85115440":[[8388641,4,"7c3debe9",525]],"85121942":[[8388641,5,"0fda1774",580]],"85216896":[[67108897,3,"e298a12a",578]],"85243784":[[67108897,1,"a95a5e73",376]],"85252081":[[8388641,3,"fd98df1a",409]],"85289965":[[67108897,4,"f3d70bad",562]],"85507811":[[97,7,"edbad590",566]],"85528209":[[8225,9,"47691c7e",298]],"85545073":[[97,6,"d397ff56",241]],"85551711":[[8388641,7,"b3fe4e21",488]],"85684223":[[97,5,"9abe2892",427]],"85692042":[[8388641,4,"baa5d999",464]],"85696777":[[67108897,2,"aeef2487",498]],"85908279":[[97,6,"e08435e8",256]],"85909450":[[8388641,4,"a6731dc7",454]],"86066372":[[67108897,4,"5ecd75bd",508]],"86099788":[[97,7,"04b55ab5",143]],"86137485":[[8225,5,"967dcbb3",257]],"86148577":[[67108897,1,"609f20d0",361]],"86164529":[[65,6,"bebe9780",52]],"86165817":[[97,8,"8f6f7f66",493]],"86221741":[[8388641,10,"34fb3e06",509]],"86238081":[[25165857,7,"b26a0d21",765]],"86240887":[[97,8,"74e291f5",404]],"86274272":[[97,6,"655ef2b3",560]],"86331741":[[8388641,4,"11464977",501]],"86346643":[[97,10,"87680564",478]],"86520461":[[97,4,"825a3e20",332]],"86532744":[[8388641,4,"bf2843ef",523]],"86676862":[[97,8,"ff726d08",272]],"86750474":[[67108897,3,"840543e9",410]],"86805855":[[97,6,"c08639ab",190]],"86848580":[[8388641,4,"fb1dbd92",340]],"86926989":[[67108897,3,"71774276",374]],"86938484":[[67108897,2,"4eb99344",381]],"86943389":[[8225,4,"479b1d22",466]],"87054946":[[67108897,3,"f951b5b7",475]],"87116928":[[97,10,"1559abaa",307]],"87182127":[[97,8,"8f4dbc5c",364]],"87188910":[[8225,9,"b9649e84",381]],"87259077":[[8225,7,"7fdea812",198]],"87327776":[[8388641,3,"2d57631e",469]],"87460579":[[8225,10,"517cd42f",662]],"87751584":[[97,8,"45bdd4fb",172]],"87871125":[[67108897,2,"83636174",676]],"87911394":[[8388641,5,"1488f73e",492]],"88000953":[[67108897,4,"1dafc200",318]],"88021907":[[8388641,4,"7ec4b9c5",595]],"88033975":[[8225,5,"bc7b6eae",156]],"88093706":[[67108897,2,"2c36d832",664]],"88120966":[[8388641,8,"24329ed8",273]],"88177324":[[8388641,8,"d80d8b00",482]],"88305705":[[97,8,"239d39cd",478]],"88406570":[[67108897,4,"86c14689",518]],"88581108":[[8388641,9,"30699cb2",432]],"88643579":[[8225,8,"449c46dd",263]],"88722973":[[8388641,4,"c48596b4",341]],"88753594":[[97,9,"2d9a05fa",450]],"88754763":[[8388641,9,"018f3b8c",291]],"88820235":[[97,8,"ea420256",246]],"88942504":[[8388641,3,"982580c1",190]],"89112729":[[65,5,"cd034f2c",39]],"89194103":[[8225,4,"b7ddd554",234]],"89238128":[[67108897,3,"4529375b",406]],"89310929":[[8225,7,"dae0b276",215]],"89474727":[[8225,10,"308f768d",413]],"89516305":[[8388641,8,"e909fadb",407]],"89544521":[[8225,10,"c4befeab",422]],"89642993":[[8388641,1,"cc705ee3",291]],"89856523":[[8225,8,"e5d91829",258]],"89870349":[[97,6,"e6e0bdd1",295]],"89907227":[[8225,10,"0171541e",512]],"90036274":[[16785441,7,"1f9d8c55",765]],"90050480":[[97,11,"69c755f8",653]],"90098780":[[8388641,3,"5684f1f5",359]],"90126061":[[8388641,5,"828b91f4",388]],"90140980":[[97,6,"04903158",135]],"90162951":[[8388641,10,"118d10bf",404]],"90207654":[[67108897,1,"37614090",610]],"90512490":[[67108897,2,"956721ff",292]],"90555947":[[97,10,"a8cd9336",261]],"90579153":[[97,8,"19153a81",493]],"90590303":[[8388641,4,"938be706",491]],"90660762":[[65,8,"5b91ad09",41]],"90673288":[[67108897,1,"a8bb3c49",381]],"90726340":[[8388641,4,"6a1c2ab8",325]],"90809975":[[8388641,2,"b817fb57",510]],"90884403":[[8225,12,"41d3c00f",673]],"90953320":[[8225,5,"40f18f55",275]],"90957527":[[97,7,"28e151ac",563]],"91034681":[[97,8,"f0ece572",437]],"91140491":[[67108897,3,"6f32f312",428]],"91272072":[[97,7,"0e4fdf08",543]],"91279700":[[8388641,4,"6b956c0e",242]],"91336701":[[67108897,2,"456cccee",530]],"91420202":[[67108897,2,"7a57d9cf",496]],"91499077":[[8388641,4,"a6708f7a",420]],"91557476":[[67108897,1,"467c2ec4",302]],"91895091":[[8388641,3,"1692999a",399]],"91949988":[[8388641,7,"b97d2ff3",232]],"91998119":[[97,8,"8ff7cc96",309]],"92015800":[[8388641,7,"4798c8e3",513]],"92361635":[[8225,10,"f896a5a1",423]],"92362073":[[67108897,2,"0ac0215b",537]],"92661479":[[8388641,6,"a49ed74c",253]],"92770064":[[67108897,4,"80fd74b1",256]],"92781606":[[67108897,2,"b3d2e1d1",521]],"92892239":[[97,8,"74718f09",346]],"92918648":[[8388641,7,"2817f6b1",210]],"93084621":[[67108897,3,"dca3a107",532]],"93108839":[[8388641,4,"45252ca0",371]],"93157004":[[8225,10,"eee5f2ee",421]],"93353691":[[8225,7,"bd76d576",273]],"93379652":[[97,7,"551983d2",218]],"93483212":[[8225,10,"98960589",421]],"93503294":[[67108897,3,"e9f56821",383]],"93568288":[[8388641,4,"5681fe81",331]],"93657021":[[97,10,"5befdb1d",477]],"93713837":[[8388641,6,"3a9daf15",461]],"93730230":[[8388641,3,"47452e31",290]],"93854893":[[8388641,8,"9ad856d8",510]],"93877990":[[97,8,"991d3284",406]],"93896655":[[67108897,1,"bf859795",288]],"94119480":[[8388641,5,"f8ac6249",139]],"94207108":[[67108897,4,"b866c1e5",510]],"94253655":[[8225,8,"e572deeb",412]],"94259633":[[67108897,1,"b9c33479",259]],"94380860":[[8388641,4,"e962237b",272]],"94515289":[[8225,5,"e1788a39",350]],"94566432":[[65,7,"41ab948a",61]],"94626871":[[67108897,2,"a85e1b81",341]],"94677445":[[12321,5,"aebd4854",509]],"94905343":[[65,6,"39b7c5c5",31]],"94977269":[[97,5,"0353b98f",325]],"95040215":[[8225,6,"83f4ca98",415]],"95113856":[[8388641,9,"8c8a54ca",296]],"95144193":[[65,6,"550993d0",32]],"95169481":[[8388641,4,"000cadda",192]],"95239444":[[8388641,7,"c7d79669",687]],"95372220":[[67108897,3,"56820366",439]],"95442074":[[8388641,1,"c33141b9",531]],"95453143":[[8225,8,"233407f5",374]],"95463814":[[97,10,"8e281b3a",349]],"95474755":[[8388641,7,"36dcb158",617]],"95486586":[[97,9,"e8d82232",545]],"95493471":[[67108897,3,"d8d22cbc",631]],"95515058":[[67108897,3,"78d7597c",213]],"95526884":[[8225,9,"b8cc7b7b",384]],"95685352":[[25165857,7,"f737fb9c",714]],"95793022":[[97,9,"f94ad9db",533]],"95952802":[[65,5,"86324c8d",34]],"95992081":[[8388641,3,"031ae2ec",166]],"96029574":[[8225,8,"695a56b1",408]],"96150936":[[67108897,2,"9eb499b1",341]],"96220350":[[97,10,"75790f51",526]],"96334243":[[4161,5,"823566b6",8]],"96380700":[[67108897,1,"fa3bab12",289]],"96381979":[[8388641,4,"28910bd2",561]],"96471335":[[8388641,7,"8f9e3dd1",466]],"96592102":[[8388641,4,"69fc1c73",334]],"96864105":[[8388641,6,"4ad02095",429]],"96897184":[[97,8,"7875062b",480]],"97007933":[[8225,6,"a34ea891",482]],"97053215":[[67108897,2,"bba7b54f",318]],"97165977":[[97,8,"b75168e9",562]],"97170107":[[8388641,2,"6d820001",186]],"97204936":[[8193,6,"05c20869",38]],"97273514":[[67108897,2,"4e4ac389",408]],"97300502":[[97,8,"0be7c5e1",423]],"97383507":[[67108897,3,"e017c09b",476]],"97403510":[[8388641,9,"ef021925",526]],"97489701":[[8225,12,"4cd66b64",386]],"97520532":[[67108897,2,"e13d9759",546]],"97584719":[[8388641,9,"4a2957a6",450]],"97661969":[[67108897,2,"25071554",500]],"97677329":[[67108897,2,"c9f999ee",497]],"97792247":[[8225,6,"fc5ea9f9",321]],"97836203":[[8225,12,"a196b0d7",493]],"97973962":[[67108897,2,"9db90729",491]],"98012938":[[8225,6,"23376753",398]],"98095162":[[67108897,3,"76bf37c5",526]],"98502113":[[97,8,"cafd726d",324]],"98506199":[[8225,7,"83aef343",459]],"98558751":[[12321,5,"3bf658e7",339]],"98637386":[[8225,6,"49284f94",308]],"98642179":[[67108897,2,"5fe12c41",385]],"98927491":[[97,6,"294448bc",197]],"98978921":[[67108897,1,"9310ee8f",137]],"99011763":[[67108897,2,"67f32385",416]],"99111753":[[67108897,2,"122b2b94",207]],"99115354":[[8225,6,"f586730e",480]],"99267150":[[97,12,"9312ad0b",122]],"99469936":[[8388641,6,"16f88df0",477]],"99551425":[[65,7,"757c8060",35]],"99724761":[[97,6,"54996e27",319]],"99916754":[[97,10,"14a4178f",385]],"99937842":[[12321,5,"318467db",466]],"190000051":[[65,11,"42630c43",45]],"501000084":[[67108897,4,"2ce7e1ed",203]],"501000085":[[67108897,5,"6a6298bd",202]],"501000086":[[67108897,5,"a14fb840",156]],"501000087":[[67108897,4,"d7355905",152]]};
+function printedMethodProjection(card){
+ const nativeType=Number(card?.data?.type)||0,m=nativeType&EXTRA_METHOD_MASK;
+ if(!m||(m&(m-1))===0)return card;
+ const rows=EXTRA_METHOD_REFERENCE[Number(card?.id)];if(!rows)return card;
+ const body=rgNorm(card.desc),hash=relicFingerprint(body),level=Number(card.level??card.data?.level)||0;
+ const candidates=rows.filter(([t,l,h,n])=>l===level&&h===hash&&n===body.length&&(t&~EXTRA_METHOD_MASK)===(nativeType&~EXTRA_METHOD_MASK)&&(m&(t&EXTRA_METHOD_MASK))=== (t&EXTRA_METHOD_MASK));
+ const types=[...new Set(candidates.map(r=>r[0]))];if(types.length!==1)return card;
+ return {...card,nativeRawType:nativeType,data:{...card.data,type:types[0]}};
+}
+function strategyIndex(content){
+ const source=byIdIndex(content);let index=source;
+ for(const [id,card] of source){const normalized=printedMethodProjection(card);if(normalized!==card){if(index===source)index=new Map(source);index.set(id,normalized);}}
+ return index;
+}
+
 function buildContext(run,content,settings={}) {
-  const index=byIdIndex(content),marks=getRunMarks(run,settings),deckIds=selectedIds(run),pool=array(run?.pool).map(asId).filter(Boolean);
+  const index=strategyIndex(content),marks=getRunMarks(run,settings),deckIds=selectedIds(run),pool=array(run?.pool).map(asId).filter(Boolean);
   const deck=deckIds.map(id=>index.get(id)).filter(Boolean);
   const poolCards=unique(pool).map(id=>index.get(id)).filter(Boolean);
   const character=content?.characters?.[run?.character]||{};
@@ -1110,10 +1991,118 @@ function buildContext(run,content,settings={}) {
   const nameIndex=new Map([...index.values()].map(c=>[normalize(c.name),c]));
   const signature=unique(array(loadout.cards).map(x=>typeof x==='number'?index.get(x):nameIndex.get(normalize(x))).filter(Boolean));
   const relics=unique(array(run?.artifacts).map(String)).map(k=>artifactDetail(content,k));
-  const routeCatalog={fusionMaterials:content?.fusionMaterials||{},packs:new Map(array(content?.packs).map(p=>[String(p.id),p])),artifacts:content?.artifacts||{},artifactInfo:content?.artifactInfo||{},curses:content?.curses||{}};
+  const routeCatalog={archetypes:array(content?.archetypes),fusionMaterials:content?.fusionMaterials||{},packs:new Map(array(content?.packs).map(p=>[String(p.id),p])),artifacts:content?.artifacts||{},artifactInfo:content?.artifactInfo||{},curses:content?.curses||{}};
   const cutoff=run?.new_cards_from,newCardIds=new Set(Number.isInteger(cutoff)&&cutoff>=0&&cutoff<array(run?.pool).length?array(run.pool).slice(cutoff).map(asId).filter(Boolean):[]);
-  const context={index,nameIndex,marks,deck,pool,poolCards,deckIds,newCardIds,routeCatalog,deckCounts:countIds(deckIds),ownedCounts:countIds(pool),signature,relics,character,loadout,characterIndex:Number(run?.character)||0,variant:Number(run?.variant)||0,round:Number(run?.round)||0,loop:Number(run?.loop)||0,cardLimits:run?.deck_rules?.cards||{},copyLimit:relics.some(r=>r.key==='broken_limiter')?Infinity:relics.some(r=>r.key==='cursed_singleton_pact')?1:run?.deck_rules&&'copies'in run.deck_rules?(run.deck_rules.copies==null?Infinity:Math.max(0,Number(run.deck_rules.copies)||0)):3,gameVersion:String(content?.version||content?.gameVersion||'unknown'),runtimeVersionVerified:Boolean(content?.version||content?.gameVersion),compatibilityTarget:'0.2.70',markOrigin:run?.card_marks&&typeof run.card_marks==='object'?'live-run':'saved-profile',runRef:run?.started_at!=null?String(run.started_at):run?.history_id?String(run.history_id):null,planningMinimum:balanceMinimum(run,character)};
+  const context={index,nameIndex,marks,deck,pool,poolCards,deckIds,newCardIds,routeCatalog,deckCounts:countIds(deckIds),ownedCounts:countIds(pool),signature,relics,character,loadout,characterIndex:Number(run?.character)||0,variant:Number(run?.variant)||0,round:Number(run?.round)||0,loop:Number(run?.loop)||0,extraLimit:Math.max(0,Number(run?.deck_rules?.extra??15)||0),cardLimits:run?.deck_rules?.cards||{},copyLimit:relics.some(r=>r.key==='broken_limiter')?Infinity:relics.some(r=>r.key==='cursed_singleton_pact')?1:run?.deck_rules&&'copies'in run.deck_rules?(run.deck_rules.copies==null?Infinity:Math.max(0,Number(run.deck_rules.copies)||0)):3,gameVersion:String(content?.version||content?.gameVersion||'unknown'),runtimeVersionVerified:Boolean(content?.version||content?.gameVersion),compatibilityTarget:'0.2.72',markOrigin:run?.card_marks&&typeof run.card_marks==='object'?'live-run':'saved-profile',runRef:run?.started_at!=null?String(run.started_at):run?.history_id?String(run.history_id):null,planningMinimum:balanceMinimum(run,character)};
   context.synchroPlan=synchroIntent(context);context.xyzPlan=xyzIntent(context);context.balance=balanceSnapshot(context);return context;
+}
+// Two-way collection planning. A missing physical Main card gets credit only
+// when its addition changes an owned Extra boss from missing to material-ready.
+function jointExtraBridges(card,context){
+ const type=cardType(card);
+ if(goalConflict(context,card.id)||isExtra(card)||!(type&(BITS.MONSTER|BITS.SPELL))||Number(context.marks[String(card.id)])===-1)return [];
+ if(type&BITS.SPELL&&!/fusion summon/i.test(card.desc||''))return [];
+ if((context.ownedCounts.get(card.id)||0)<=(context.deckCounts.get(card.id)||0)||(context.deckCounts.get(card.id)||0)>=cardCopyLimit(context,card)||context.extraLimit===0||context.expedition?.goal==='noextra')return [];
+ const selectedExtra=context.deck.filter(isExtra);
+ if(!context.jointExtraBaseline)context.jointExtraBaseline=context.poolCards.filter(b=>isExtra(b)&&Number(context.marks[String(b.id)])!==-1&&cardCopyLimit(context,b)>0&&(selectedExtra.length<context.extraLimit||context.deckCounts.has(b.id))).map(b=>({boss:b,hint:materialHint(b,context.deck,context)})).filter(x=>x.hint?.code==='materials-missing');
+ const after=[...context.deck,card],out=[];
+ for(const {boss,hint} of context.jointExtraBaseline){
+  if(type&BITS.SPELL&&hint.method!=='Fusion')continue;
+  if(hint.method==='Synchro'&&levelOf(card)>=levelOf(boss))continue;
+  if(materialHint(boss,after,context)?.code==='materials-proxy')out.push(boss);
+ }
+ return out;
+}
+// With an incomplete Main, discover future two/three-card plans from the
+// *physical* collection. Each registered path contains actual owned cards;
+// unselected future partners contribute a small conditional signal only.
+function jointCollectionPlans(context){
+ if(context.jointCollectionPlans)return context.jointCollectionPlans;
+ const result=new Map();context.jointCollectionPlans=result;
+ if(context.extraLimit===0||context.expedition?.goal==='noextra'||context.balance.main>=context.planningMinimum)return result;
+ const physical=[...context.deck.filter(c=>!isExtra(c))];
+ for(const c of context.poolCards.filter(c=>!isExtra(c)&&!goalConflict(context,c.id)&&Number(context.marks[String(c.id)])!==-1)){
+  const remaining=Math.max(0,Math.min(context.ownedCounts.get(c.id)||0,cardCopyLimit(context,c))-(context.deckCounts.get(c.id)||0));
+  for(let i=0;i<remaining;i++)physical.push(c);
+ }
+ const bosses=context.poolCards.filter(c=>isExtra(c)&&Number(context.marks[String(c.id)])!==-1&&cardCopyLimit(context,c)>0&&materialHint(c,context.deck,context)?.code==='materials-missing');
+ const add=(boss,ids,method)=>{
+   if(!ids?.length)return;
+   for(const id of new Set(ids)){if(Number(context.marks[String(id)])===-1)continue;const list=result.get(id)||[];if(!list.some(x=>x.boss.id===boss.id))list.push({boss,ids,method});result.set(id,list);}
+ };
+ for(const boss of bosses){
+  if(context.deck.filter(isExtra).length>=context.extraLimit&&!context.deckCounts.has(boss.id))continue;
+  const type=cardType(boss);
+  if(type&BITS.XYZ){
+   const paths=xpPathsFor(boss,physical,context).filter(x=>x.method!=='same-level-copies'&&!x.opponent);
+   // Prefer selected or signature partners, not a random generic rush.
+   paths.sort((a,b)=>b.cards.filter(id=>context.deckCounts.has(id)).length-a.cards.filter(id=>context.deckCounts.has(id)).length||b.cards.filter(id=>context.signature.some(c=>c.id===id)).length-a.cards.filter(id=>context.signature.some(c=>c.id===id)).length);
+   for(const path of paths.slice(0,3))add(boss,path.cards,path.method);
+  }else if(type&BITS.FUSION){
+   const access=physical.filter(c=>qFusionActivation(c));
+   for(const spell of [...new Map(access.map(c=>[c.id,c])).values()]){const hint=fusionHint(boss,[...physical.filter(c=>cardType(c)&BITS.MONSTER),spell],context);if(hint.code==='materials-proxy'&&hint.route!=='contact-banish')add(boss,[...hint.materials,spell.id],'Fusion');}
+  }else if(type&BITS.SYNCHRO||type&BITS.LINK){
+   const hint=materialHint(boss,physical,context);if(hint?.code==='materials-proxy')add(boss,hint.materials,hint.method);
+  }
+ }
+ return result;
+}
+// Strict single-purpose spell/trap controller or hand-target gates. Do not
+// extrapolate optional clauses, opponent-owned targets or unsupported syntax.
+function printedSupportGate(card,context){
+ if(!(egType(card)&6))return null;
+ const t=egText(card).split(/\s+\* the above text/)[0].replace(/\.$/,'');
+ if(t.includes('. '))return null;
+ const quote=/^destroy spells?\/traps? on the field equal to the number of "([^"]+)" cards you control$/.exec(t);
+ const condition=/while you control (?:a|an|1) (?:face-up )?"([^"]+)"( monster)?(?=[:.;]|$)/.exec(t);
+ const union=/^once per turn: you can special summon 1 level (\d+) or lower union monster from your hand$/.exec(t);
+ let matches,label;
+ if(quote){label=quote[1];matches=c=>reqFamily(c,label);}
+ else if(condition){label=condition[1];matches=c=>egMain(c)&&(condition[2]?reqFamily(c,label):egName(c)===label);}
+ else if(union){label='level '+union[1]+' or lower Union';matches=c=>egMain(c)&&Boolean(egType(c)&1024)&&egLevel(c)>0&&egLevel(c)<=Number(union[1])&&egCanSpecial(c);}
+ else return null;
+ if(context.deck.some(c=>c.id!==card.id&&matches(c)))return null;
+ const owned=context.poolCards.some(c=>c.id!==card.id&&matches(c)&&cardCopyLimit(context,c)>0&&Number(context.marks[String(c.id)])!==-1);
+ return {code:owned?'structure-controller-owned-only':'structure-missing-printed-support',hard:!owned,target:label,premise:owned?'Printed target/controller owned but not selected':'Required printed target/controller absent from legal physical collection'};
+}
+function printedEvolutionAccess(card,context){
+ // Named LV upgrade spell: matched physical source mentions a selected target;
+ // printed ignoring-summon-conditions clause permits the strict LV evolution.
+ if(!(egType(card)&2)||!/^send 1 face-up "lv" monster you control to the (?:gy|graveyard); special summon 1 "lv" monster that is mentioned in the sent monster.s text from your hand or deck, ignoring its summoning conditions\./.test(egText(card)))return null;
+ const main=context.deck.filter(egMain),lv=c=>/\blv\s*\d+\b/i.test(c.name||''),paths=[];
+ for(const source of egUnique(main.filter(lv)))for(const e of effectEdges(source).filter(e=>e.kind==='summon'&&e.predicate.exact)){
+  const target=main.find(c=>c.id!==source.id&&lv(c)&&egName(c)===e.predicate.name);if(target)paths.push({sourceId:source.id,targetId:target.id});
+ }
+ return paths.length?{code:'engine-printed-evolution-access',role:'access',points:8,paths,cardIds:[...new Set(paths.flatMap(p=>[p.sourceId,p.targetId]))],conditional:true,premise:'Printed named LV evolution, source on field and actual selected target available in hand/Deck; no immediate summon guarantee'}:null;
+}
+function namedNormalMaterialAccess(card,context,location){
+ if(!egNormal(card))return null;
+ const edges=effectEdges(card).filter(e=>e.kind==='summon'&&e.premise==='normal-summon'&&e.predicate.exact&&e.zone.includes('deck'));
+ if(!edges.length)return null;
+ const selected=effectTargets(card,context.deck,edges[0]),owned=effectTargets(card,context.poolCards.filter(c=>Number(context.marks[String(c.id)])!==-1&&cardCopyLimit(context,c)>0),edges[0]);
+ const targets=selected.length?selected:location==='shop'?owned:[];
+ if(!targets.length)return null;
+ const extras=context.poolCards.filter(b=>isExtra(b)&&Number(context.marks[String(b.id)])!==-1&&cardCopyLimit(context,b)>0&&(context.deckCounts.has(b.id)||context.deck.filter(isExtra).length<context.extraLimit));
+ const routes=targets.flatMap(target=>extras.filter(b=>materialHint(b,[card,target],context)?.code==='materials-proxy').map(b=>({bossId:b.id,targetId:target.id,selectedPayoff:context.deckCounts.has(b.id)})));
+ // The printed target is a real second field body even if no compatible Extra
+ // exists, but do not infer a Synchro payoff only from ownership of a Tuner.
+ return {code:'engine-exact-normal-recruit',role:'access',points:routes.length?8:6,cardIds:targets.map(c=>c.id),targetCount:targets.length,routes,selectedTarget:selected.length>0,conditional:true,premise:selected.length?'Normal Summon recruits exact selected Deck target; physical zone must be available':'Acquisition only: exact target owned but not selected; must be included before the line is live'};
+}
+function massBackrowBounce(card,context){
+ if(!(egType(card)&2)||!/^return all spell (?:and|&|\/) trap cards on the field to (?:the |their )?hand\.?$/.test(egText(card)))return null;
+ const main=context.deck.filter(egMain),direct=main.filter(c=>balanceProfile(c,context.deck).nominalAccess||/special summon this card(?: \(from your hand\)| from your hand)/.test(egText(c)));
+ if(direct.length<2)return null;
+ return {code:'engine-temporary-backrow-clear',role:'interact',points:6,cardIds:egUnique(direct).map(c=>c.id).slice(0,8),conditional:true,premise:'Returns both players’ Spell/Trap cards; creates a temporary opening for selected proactive bodies, not destruction or guaranteed removal'};
+}
+// A plain hand-placement Spell has a real, distinct job even when it
+// does not add a card from Deck: preserve the Normal for the other body.
+function unconditionalHandPlacement(card,deck){
+ if(!(egType(card)&2)||!/^special summon 1 /.test(egText(card)))return null;
+ const edge=effectEdges(card).find(e=>e.kind==='summon'&&e.zone==='hand'&&!e.activationClause?.trim());
+ if(!edge)return null;
+ const targets=effectTargets(card,deck,edge).filter(c=>egMain(c)&&egCanSpecial(c));
+ if(targets.length<2)return null;
+ return {code:'engine-hand-placement',role:'extend',points:targets.length>=3?7:4,cardIds:[...new Set(targets.map(c=>c.id))],targetCount:targets.length,conditional:true,premise:'Printed hand placement without consuming Normal Summon; eligible hand target required'};
 }
 function scoreCard(id,context,{location='deck'}={}) {
   const card=context.index.get(Number(id)); if(!card)return null;
@@ -1152,51 +2141,100 @@ function scoreCard(id,context,{location='deck'}={}) {
   const typed=resourceFit(card,context.deck);
   for(const fit of typed){add(fit.code,fit.points,{...fit});if(fit.role==='access'&&!role.includes('extend'))role.push('extend');if(fit.role==='recovery'&&!role.includes('recover'))role.push('recover');if(fit.role==='interact'&&!role.includes('interact'))role.push('interact');}
   const relations=engineRelations(card,context.deck,{synchro:!!context.synchroPlan});
-  for(const fit of relations.evidence){add(fit.code,fit.points,fit);if(fit.role==='interact'&&!role.includes('interact'))role.push('interact');}
+  for(const fit of relations.evidence){add(fit.code,fit.points,fit);if(['interact','recover','extend'].includes(fit.role)&&!role.includes(fit.role))role.push(fit.role);}
+  const gy=gyFlowEvidence(card,context);if(gy){add(gy.code,gy.points,gy);if(!role.includes('extend'))role.push('extend');}
+  const discard=cardSemanticDiscardEvidence(card,context);let discardAward=0;if(discard){
+    // Existing exact family discard access already earns its full value;
+    // do not award the same interaction twice or downgrade an independently
+    // useful existing role merely because it also has a conditional trigger.
+    const duplicate=relations.evidence.some(e=>e.code==='engine-family-discard-extension');
+    discardAward=duplicate?0:discard.points;add(discard.code,discardAward,discard);if(!role.includes('extend'))role.push('extend');
+  }
+  const namedRecruit=namedNormalMaterialAccess(card,context,location);if(namedRecruit){add(namedRecruit.code,namedRecruit.points,namedRecruit);if(!role.includes('extend'))role.push('extend');if(!namedRecruit.selectedTarget)warnings.push({code:'pool-conditional'});}
+  const levelEvolution=printedEvolutionAccess(card,context);if(levelEvolution){add(levelEvolution.code,levelEvolution.points,levelEvolution);if(!role.includes('extend'))role.push('extend');}
+  const handPlacement=unconditionalHandPlacement(card,context.deck);if(handPlacement){add(handPlacement.code,handPlacement.points,handPlacement);if(!role.includes('extend'))role.push('extend');}
+  const backrow=massBackrowBounce(card,context);if(backrow){add(backrow.code,backrow.points,backrow);if(!role.includes('interact'))role.push('interact');warnings.push({code:'board-conditions',premise:'Opponent has Spell/Trap cards; own cards also returned; chainable interruptions can still respond'});}
+  const gyCost=gyBanishCostWarning(card,context);if(gyCost)warnings.push(gyCost);
   warnings.push(...relations.warnings);
-  const adjustment=balanceAdjustment(card,context),line=synchroAdjustment(card,context),xyz=xyzAdjustment(card,context);points+=adjustment.points+line.points+xyz.points;evidence.push(...adjustment.evidence,...line.evidence,...xyz.evidence);warnings.push(...adjustment.warnings,...line.warnings,...xyz.warnings);for(const x of xyz.evidence){if(x.role==='recover'&&!role.includes('recover'))role.push('recover');if(x.role==='access'&&!role.includes('search'))role.push('search');if(x.role==='extend'&&!role.includes('extend'))role.push('extend');} const gate=structuralTargetGate(card,context.deck);if(gate)warnings.push(gate);const script=luaEvidence(card,role,gate);if(script)evidence.push(script);
+  const adjustment=balanceAdjustment(card,context),line=synchroAdjustment(card,context),xyz=xyzAdjustment(card,context);points+=adjustment.points+line.points+xyz.points;evidence.push(...adjustment.evidence,...line.evidence,...xyz.evidence);warnings.push(...adjustment.warnings,...line.warnings,...xyz.warnings);for(const x of xyz.evidence){if(x.role==='recover'&&!role.includes('recover'))role.push('recover');if(x.role==='access'&&!role.includes('search'))role.push('search');if(x.role==='extend'&&!role.includes('extend'))role.push('extend');} let gate=structuralTargetGate(card,context.deck)||printedSupportGate(card,context);if(gate?.code==='structure-missing-family-tribute'&&context.poolCards.some(c=>egMain(c)&&gate.families.some(f=>egFamily(c,f))&&cardCopyLimit(context,c)>0&&Number(context.marks[String(c.id)])!==-1))gate={...gate,code:'structure-family-tribute-owned-only',hard:false,premise:'Required family tribute owned but not selected'};if(gate)warnings.push(gate);const thinLine=thinPrintedMonsterLine(card,context);if(thinLine)warnings.push(thinLine);const script=luaEvidence(card,role,gate);if(script)evidence.push(script);
   if(xyz.evidence.some(x=>['xyz-family-extender','xyz-open-field-extender','xyz-field-spell-extender'].includes(x.code)))for(let i=warnings.length-1;i>=0;i--)if(['balance-high-saturation','balance-dependent','board-conditions'].includes(warnings[i].code))warnings.splice(i,1);
   // Selected complementary material/revival is stronger evidence than a sparse pool-only association.
   if(line.evidence.some(e=>['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-gy-setup'].includes(e.code)&&e.cardIds?.length))
     for(let i=warnings.length-1;i>=0;i--)if(warnings[i].code==='pool-conditional')warnings.splice(i,1);
   const count=context.deckCounts.get(Number(id))||0,owned=context.ownedCounts.get(Number(id))||0,limit=cardCopyLimit(context,card);
  const copyAdvice=location==='deck'?quantities(card,context,{...line,evidence:[...line.evidence,...xyz.evidence]}):null;
- if(copyAdvice&&count>=copyAdvice.target&&owned>count){warnings.push({code:'copy-target-reached'});points-=4;}
+ const fusionAccess=copyAdvice?.fusion||qFusionDensity(card,context);
+  if(fusionAccess){
+    const slots=fusionAccess.materialSets,missingCopy=count<(copyAdvice?.target??fusionAccess.target);
+    add('fusion-access',missingCopy?6+Math.min(3,slots):3,{materialSets:slots,payoffCopies:fusionAccess.payoffCopies,routes:fusionAccess.routes,alternateCopies:fusionAccess.alternateCopies,tutorCopies:fusionAccess.tutorCopies,premise:'Physical selected material sets; not a legal summon or draw-rate claim'});
+    if(!role.includes('extend'))role.push('extend');
+  }
+  if(copyAdvice&&count>=copyAdvice.target&&owned>count){warnings.push({code:'copy-target-reached'});points-=4;}
 
   const missingMaterials=materialHint(card,context.deck,context);
   if(missingMaterials&&missingMaterials.code!=='materials-proxy')warnings.push(missingMaterials);
-  else if(missingMaterials)evidence.push(missingMaterials);
-  if ((cardType(card)&BITS.SPELL)&&/\bfusion summon\b/i.test(card.desc||'')&&!context.deck.some(c=>cardType(c)&BITS.FUSION)) warnings.push({code:'fusion-extra-missing'});
+  else if(missingMaterials){
+    evidence.push(missingMaterials);
+    if(isExtra(card))add('extra-access',7,{method:missingMaterials.method,materials:missingMaterials.materials||[],premise:'Physical selected materials; sequence and summon locks require verification'});
+  }
+  // Score a Main candidate for unlocking a physically owned Extra payoff, even
+  // before that payoff has been selected. No points merely for sharing a family.
+  const bridges=location==='deck'?jointExtraBridges(card,context):[];
+  if(bridges.length)add('extra-bridge',Math.min(7,4+bridges.length),{cardIds:bridges.map(b=>b.id),premise:'Adds a missing material or Fusion access for an owned Extra Deck card'});
+  const futureExtra=location==='deck'&&!isExtra(card)?jointCollectionPlans(context).get(card.id)||[]:[];
+  if(!bridges.length&&futureExtra.length&&count<(copyAdvice?.target??1))add('extra-future',Math.min(4,2+futureExtra.length),{cardIds:futureExtra.map(x=>x.boss.id),premise:'Conditional physical collection plan: '+futureExtra[0].method});
+
+  const ownedFusionReady=qFusionActivation(card)&&context.extraLimit>context.deck.filter(isExtra).length&&context.poolCards.some(b=>cardType(b)&BITS.FUSION&&Number(context.marks[String(b.id)])!==-1&&cardCopyLimit(context,b)>0&&fusionHint(b,context.deckCounts.has(card.id)?context.deck:[...context.deck,card],context).code==='materials-proxy');
+  if ((cardType(card)&BITS.SPELL)&&/\bfusion summon\b/i.test(card.desc||'')&&!context.deck.some(c=>cardType(c)&BITS.FUSION)) warnings.push({code:ownedFusionReady?'extra-not-selected':'fusion-extra-missing'});
+  const fusionMethod=qFusionActivation(card);
+  if(fusionMethod?.symmetric)warnings.push({code:'board-conditions',premise:'Persistent method banishes materials and can also be used by the opponent on their turn'});
+  const eligibleFusion=qFusionPayoffOwned(card,context);
+  if(fusionMethod&&!eligibleFusion&&location!=='shop')warnings.push({code:'fusion-payoff-unavailable',hard:true,premise:'No compatible physical Extra payoff or legal Extra slot; acquisition is not an active deck strategy'});
+  else if(qFusionActivation(card)&&!fusionAccess&&!ownedFusionReady)warnings.push({code:'materials-unverified',method:'Fusion'});
   const namedGate=namedSummonGate(card,context);if(namedGate)warnings.push(namedGate);
+  // A typed family Spell/Trap tutor cannot use Monster copies as targets.
+  for(const edge of effectEdges(card).filter(e=>e.kind==='search'&&e.predicate.cardType&&e.predicate.name)){
+   if(effectTargets(card,context.deck,edge).length)continue;
+   const independentBranch=relations.evidence.some(e=>['engine-family-battle-exchange','engine-family-discard-extension','engine-mill-setup'].includes(e.code))||line.evidence.some(e=>e.code==='synchro-revival-material');
+   warnings.push({code:independentBranch||edge.optional?'optional-target-missing':'target-missing',targets:[edge.predicate.name],targetType:edge.predicate.cardType,premise:'Printed family Spell/Trap target absent from selected deck'});
+  }
   // Named tutor needs a plausible physical target in the selected deck; never confuse cost and effect.
   if(role.includes('search')){
     const match=/add\s+(.{1,160}?)\s+from (?:your |the )?deck to (?:your |the )?hand/i.exec(String(card.desc||'').replace(/\s+/g,' '));
-    if(match){const terms=exactMentions(match[1].split(/except/i)[0]).filter(t=>t!==normalize(card.name));if(terms.length&&!uniqueOthers.some(c=>terms.some(t=>containsFamily(c,t)))){const preceding=String(card.desc||'').replace(/\s+/g,' ').slice(Math.max(0,match.index-28),match.index);warnings.push({code:/can also\s*$/i.test(preceding)?'optional-target-missing':'target-missing',targets:terms});}}
+    if(match){const terms=exactMentions(match[1].split(/except/i)[0]).filter(t=>t!==normalize(card.name));if(terms.length&&!uniqueOthers.some(c=>terms.some(t=>containsFamily(c,t)))){const preceding=String(card.desc||'').replace(/\s+/g,' ').slice(Math.max(0,match.index-28),match.index);const clause=String(card.desc||'').replace(/\s+/g,' ').slice(Math.max(0,String(card.desc||'').replace(/\s+/g,' ').lastIndexOf('. ',match.index)+2),match.index);const independentlyUsable=isMonster(card)&&line.evidence.some(e=>['synchro-revival-material','synchro-token-payoff','synchro-material-extender','synchro-normal-extender'].includes(e.code));warnings.push({code:/can also\s*$/i.test(preceding)||independentlyUsable&&/you can/i.test(clause)?'optional-target-missing':'target-missing',targets:terms});}}
   }
   if(location==='shop'&&owned>=limit)warnings.push({code:'owned-at-limit',owned});
-  if(count>=limit)warnings.push({code:'deck-at-limit',count});
+  if(count+(copyAdvice?.sharedNameCopies||0)>=limit)warnings.push({code:'deck-at-limit',count:count+(copyAdvice?.sharedNameCopies||0)});
   if(mark===-1)warnings.push({code:'player-avoid'});
   // A strong selected Xyz plan should not advertise every normal body merely
   // because stat relics and the body quota reward it. Keep these honest fallback
   // candidates; broad interaction/search and genuinely connected resources stay.
   if(context.xyzPlan?.paths.some(p=>p.paths.length)&&context.balance.main>=12&&!family.length&&!named.length&&!exact&&!typed.length&&!relations.evidence.length&&!xyz.evidence.length&&adjustment.evidence.some(e=>e.code==='balance-body')&&!adjustment.evidence.some(e=>['balance-interaction','balance-recovery','balance-search','balance-engine-access','balance-direct-access','balance-draw'].includes(e.code)))warnings.push({code:'xyz-fallback-body'});
-  if(context.balance.main>=12&&!isMonster(card)&&!gate&&
-    !typed.length&&!relations.evidence.length&&!xyz.evidence.length&&!line.evidence.length&&
+  if(context.balance.main>=12&&!isMonster(card)&&!gate&&!goalPriority(context,card.id)&&
+    !typed.length&&!relations.evidence.length&&!gy&&!discard&&!namedRecruit&&!levelEvolution&&!backrow&&!xyz.evidence.length&&!line.evidence.length&&
     !adjustment.evidence.some(e=>['balance-interaction','balance-recovery','balance-search','balance-engine-access','balance-direct-access','balance-draw'].includes(e.code))&&
-    !nominal&&!(named.length&&role.length))warnings.push({code:'no-supported-effect'});
+    !nominal&&!fusionAccess&&!(named.length&&role.length))warnings.push({code:'no-supported-effect'});
   if(warnings.some(w=>w.code==='engine-conflict-gy'||w.code==='engine-missing-response-cost'||w.code==='engine-missing-recovery-target'))points-=12;
   if(warnings.some(w=>w.code==='engine-missing-recruit-target'))points-=2; // useful only as an explicitly conditional body fallback
+  const goalBonus=location==='deck'?goalPriority(context,card.id):0;
+  if(goalBonus)add('goal-fit',goalBonus);
+  const improvement=location==='deck'&&owned>count?bodyUpgrade(context,card,evidence,warnings):null;
+  if(improvement)add('body-upgrade',5,improvement);
   points=Math.max(0,Math.min(MAX_SCORE,points));
-  const relevantCondition=family.length||named.length||exact||poolRelated.length||nominal||graphPoints||adjustment.evidence.length||line.evidence.length||typed.length||relations.evidence.length||xyz.evidence.length;
-  const blocked=warnings.some(w=>w.code.startsWith('structure-')||w.code.startsWith('xyz-missing-')||w.code==='xyz-rankup-materials-unverified'||w.code==='xyz-fallback-body'||w.code==='no-supported-effect'||['combo-piece-missing','lv-pair-missing','copy-target-reached','balance-dependent','balance-equip-saturation','balance-high-saturation','relic-graph-conditional','materials-missing','materials-unverified','fusion-extra-missing','target-missing','board-conditions','summon-lock','pool-conditional','owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recruit-target','engine-situational-response','engine-missing-recovery-target','engine-thin-recovery'].includes(w.code));
-  return {cardId:Number(id),name:String(card.name||id),score:points,balancePriority:adjustment.priority+line.priority+xyz.priority,mark,owned,inDeck:count,copyAdvice,roles:role,evidence,warnings,recommendation:gate?.hard||warnings.some(w=>w.code==='xyz-missing-rankup-route'||w.code==='xyz-missing-recovery-route')?'none':points>=MIN_SCORE&&Boolean(relevantCondition)&&!blocked?(missingMaterials?'conditional':'suggested'):(points>=MIN_SCORE&&Boolean(relevantCondition)||graphPoints>0)&&!warnings.some(w=>['owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recovery-target'].includes(w.code))?'conditional':'none',evidenceKind:'static-hypothesis'};
+  if(discardAward>0&&points-discardAward<MIN_SCORE)warnings.push({code:'board-conditions'});
+  const relevantCondition=goalBonus||improvement||family.length||named.length||exact||poolRelated.length||nominal||graphPoints||adjustment.evidence.length||line.evidence.length||typed.length||relations.evidence.length||gy||discard||namedRecruit||levelEvolution||backrow||xyz.evidence.length||Boolean(fusionAccess)||bridges.length||futureExtra.length||Boolean(isExtra(card)&&missingMaterials?.code==='materials-proxy');
+  const blocked=warnings.some(w=>w.code.startsWith('structure-')||w.code.startsWith('xyz-missing-')||w.code==='xyz-rankup-materials-unverified'||w.code==='xyz-fallback-body'||w.code==='no-supported-effect'||['combo-piece-missing','lv-pair-missing','copy-target-reached','balance-dependent','balance-equip-saturation','balance-high-saturation','relic-graph-conditional','materials-missing','materials-unverified','fusion-extra-missing','extra-not-selected','target-missing','board-conditions','summon-lock','pool-conditional','owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recruit-target','engine-situational-response','engine-missing-recovery-target','engine-thin-recovery'].includes(w.code));
+  const semantic=cardSemantic(card);
+  return {semantic:{schema:semantic.schema,status:semantic.status,roles:semantic.roles,typedOperations:semantic.operations.length,partialOperations:semantic.partialOperations.length,discardProviders:semantic.discardProviders.length,discardPayoffs:semantic.discardPayoffs.length},cardId:Number(id),name:String(card.name||id),score:points,balancePriority:goalBonus+adjustment.priority+line.priority+xyz.priority,mark,owned,inDeck:count,copyAdvice,roles:role,evidence,warnings,recommendation:goalConflict(context,Number(id))||gate?.hard||warnings.some(w=>w.code==='gy-cost-material-missing'&&w.hard||w.code==='fusion-payoff-unavailable'||w.code==='xyz-missing-rankup-route'||w.code==='xyz-missing-recovery-route')?'none':points>=MIN_SCORE&&Boolean(relevantCondition)&&!blocked?(missingMaterials?'conditional':'suggested'):(points>=MIN_SCORE&&Boolean(relevantCondition)||graphPoints>0)&&!warnings.some(w=>['owned-at-limit','deck-at-limit','player-avoid','relic-penalty','engine-conflict-gy','engine-missing-response-cost','engine-missing-recovery-target'].includes(w.code))?'conditional':'none',evidenceKind:'static-hypothesis'};
 }
 function rankCards(ids,context,location='deck') { return unique(ids.map(Number)).map(id=>context.getScore?context.getScore(id,location):scoreCard(id,context,{location})).filter(Boolean).sort((a,b)=>(b.recommendation==='suggested')-(a.recommendation==='suggested')||b.score-a.score||a.cardId-b.cardId); }
 function analyzePack(pack,context){
   if(!pack)return null;
   const ids=unique([...array(pack.common),...array(pack.rare),...array(pack.slots).flatMap(s=>array(s?.from))].map(Number));
   const ranked=rankCards(ids,context,'shop');
-  const marked=ranked.filter(x=>x.mark===1&&x.owned<context.copyLimit),suggested=ranked.filter(x=>x.recommendation==='suggested'),conditional=ranked.filter(x=>x.recommendation==='conditional');
+  // Count distinct eligible rewards once, even when a favorite is also suggested.
+  const allowed=ranked.filter(x=>x.mark!==-1&&x.owned<cardCopyLimit(context,context.index.get(x.cardId))&&!goalConflict(context,x.cardId));
+  const marked=allowed.filter(x=>x.mark===1),suggested=allowed.filter(x=>x.mark!==1&&x.recommendation==='suggested'),conditional=allowed.filter(x=>x.mark!==1&&x.recommendation==='conditional');
   return {packId:String(pack.id||''),name:String(pack.name||pack.id||''),possibleCards:ranked.length,favorites:marked.length,suggested:suggested.length,conditional:conditional.length,top:suggested.slice(0,5).map(x=>({cardId:x.cardId,name:x.name})),evidenceKind:'static-hypothesis'};
 }
 function forgeHints(context){
@@ -1219,12 +2257,154 @@ function makeExport(context,ranked,meta={}){
     records.push({id:`mark:${context.characterIndex}:${context.variant}:${runScope}:${id}:${value}`,cardId:id,mark:value,evidenceKind:'observed',scope:context.markOrigin});
   }
   for(const r of ranked){
-    if(r.recommendation!=='none')records.push({id:`suggest:${snapshot}:${r.cardId}`,cardId:r.cardId,score:r.score,recommendation:r.recommendation,evidence:r.evidence,warnings:r.warnings,roles:r.roles,copyAdvice:r.copyAdvice||null,marketStatus:r.marketStatus||null,evidenceKind:'static-hypothesis'});
+    const native=scope==='deck'?context.nativeAffinityRows?.get(r.cardId):null;
+    if(r.recommendation!=='none')records.push({id:`suggest:${snapshot}:${r.cardId}`,cardId:r.cardId,score:r.score,recommendation:r.recommendation,evidence:r.evidence,warnings:r.warnings,roles:r.roles,copyAdvice:r.copyAdvice||null,marketStatus:r.marketStatus||null,...(native?{nativeAffinity:{source:'native-relic-affinity',scope:'collection',meaning:'deck-weight-not-shop-probability',weight:native.weight,related:native.related,features:native.features}}:{}),evidenceKind:'static-hypothesis'});
   }
   for(const p of array(meta.packs)){records.push({id:`pack:${snapshot}:${p.packId}`,packId:p.packId,possibleCards:p.possibleCards,favorites:p.favorites,suggested:p.suggested,top:p.top,evidenceKind:'static-hypothesis'});}
   for(const row of array(meta.relicRows))records.push({id:`shop-relic:${snapshot}:${row.shopIndex}`,kind:'relic-advice',...row,evidenceKind:'static-hypothesis'});
   if(meta.forge)records.push({id:`forge:${snapshot}`,kind:'forge-advice',report:meta.forge,evidenceKind:'static-hypothesis'});
-  return {schemaVersion:1,source:'ygord',mod:'duelist-codex',gameVersion:context.gameVersion,modVersion:'1.3.0',buildFlag:'release.1.3.0',createdAt:new Date().toISOString(),kind:'card-advice',context:{runtimeVersionVerified:context.runtimeVersionVerified,compatibilityTarget:context.compatibilityTarget,runRef:context.runRef,snapshot,scope,characterIndex:context.characterIndex,characterName:context.character.name||'',characterKey:context.character.key||null,variant:context.variant,loadout:context.variant?context.loadout.name||'':context.character.loadout_name||context.character.name||'',round:context.round,loop:context.loop,relics:context.relics.map(r=>r.key),relicFingerprints:context.relics.map(r=>({key:r.key,fingerprint:relicFingerprint(r.description),fusionRecipe:r.fusionRecipe})),deckIds:context.deckIds,deckBalance:context.balance,deckGuide:liveBuildPlan(context,id=>context.getScore?context.getScore(id,'deck'):scoreCard(id,context,{location:'deck'})),deckEvolution:scope==='deck'?(context.getEvolution?context.getEvolution():deckEvolution(context)):null,mods:array(meta.mods).map(x=>({id:x.id,version:x.version})),coverage:'visible current run; static card catalog; no simulated or observed win rates'},records};
+  return {schemaVersion:1,source:'ygord',mod:'duelist-codex',gameVersion:context.gameVersion,modVersion:'1.4.0',buildFlag:CODEX_BUILD_FLAG,createdAt:new Date().toISOString(),kind:'card-advice',context:{runtimeVersionVerified:context.runtimeVersionVerified,compatibilityTarget:context.compatibilityTarget,runRef:context.runRef,snapshot,scope,characterIndex:context.characterIndex,characterName:context.character.name||'',characterKey:context.character.key||null,variant:context.variant,loadout:context.variant?context.loadout.name||'':context.character.loadout_name||context.character.name||'',round:context.round,loop:context.loop,relics:context.relics.map(r=>r.key),relicFingerprints:context.relics.map(r=>({key:r.key,fingerprint:relicFingerprint(r.description),fusionRecipe:r.fusionRecipe})),deckIds:context.deckIds,deckBalance:context.balance,deckGuide:liveBuildPlan(context,id=>context.getScore?context.getScore(id,'deck'):scoreCard(id,context,{location:'deck'})),deckEvolution:scope==='deck'?(context.getEvolution?context.getEvolution():deckEvolution(context)):null,mods:array(meta.mods).map(x=>({id:x.id,version:x.version})),nativeAffinityStatus:context.nativeAffinityStatus||'not-requested',nativeDraftDiagnostics:context.nativeDraftDiagnostics||null,coverage:'visible current run; static card catalog; native acquisition affinity separate from strategic hypotheses; no simulated or observed win rates'},records};
+}
+
+/* Native evidence contract. Use the actual YGORD function through a read-only mod command.
+ * Scope: explicit candidate set, never a forecast of the contents of an unseen shop. */
+const NATIVE_WEIGHT_EVENT='duelist-codex:native-affinity:v1';
+const NATIVE_FIELDS=['character','variant','round','loop','history_mode','pool','selected','card_marks','artifacts','cursed_artifacts','mirror_copy','deck_rules','secret_challenge','secret_deck_minimum','challenge_level','mode','timeline'];
+function nativeSnapshot(run,context,categoryKeys=[],shopIds=[],relicKeys=[]){
+ if(!run||!context||run.history_mode==='tag'||!Array.isArray(run.pool)||!Array.isArray(run.selected))return null;
+ const snapshot={};
+ for(const field of NATIVE_FIELDS)if(Object.hasOwn(run,field))snapshot[field]=JSON.parse(JSON.stringify(run[field]));
+ snapshot.card_marks={...context.marks};
+ const candidateIds=[...new Set(shopIds.length?shopIds.filter(id=>context.index?.has(id)):context.poolCards.map(c=>Number(c.id)))].filter(id=>Number.isSafeInteger(id)&&id>0).sort((a,b)=>a-b);
+ if(!candidateIds.length||!snapshot.pool.every(id=>Number.isSafeInteger(id)&&id>0))return null;
+ const categories=[...new Set(categoryKeys.filter(key=>typeof key==='string'&&key.length>0&&key.length<=128))].sort().slice(0,20);
+ const relics=[...new Set(relicKeys.filter(key=>typeof key==='string'&&key.length>0&&key.length<=128))].sort().slice(0,20);
+ // Relic offer weights use the price and the current solo shop context.
+ // Forward the minimal visible fields only for explicit stock inspection.
+ if(relics.length){
+  for(const field of ['stage','gold','lp','bias','shop_general','relic_skips','slow_duel_lost','relic_locks'])if(Object.hasOwn(run,field))snapshot[field]=JSON.parse(JSON.stringify(run[field]));
+  const visible=array(run.shop).filter(x=>x.kind==='artifact'&&!x.sold&&relics.includes(x.id)&&Number.isFinite(x.price)&&x.price>0);
+  snapshot.relic_stock=visible.map(x=>({key:x.id,price:x.price,retained:array(run.relic_locks).includes(x.id),guaranteed:!run.shop_general&&run.shop_reward?.relic===x.id}));
+ }
+ return {run:snapshot,candidateIds,categoryKeys:categories,relicKeys:relics};
+}
+function nativeResult(value,snapshot){
+ if(!value||value.error||value.schema!==1||value.source!=='native-relic-affinity'||value.kind!=='deck-weight-not-shop-probability'||!Array.isArray(value.rows))return null;
+ const ids=new Set(snapshot.candidateIds),out=new Map();
+ for(const r of value.rows){
+  if(!ids.has(r.id)||out.has(r.id)||!Number.isFinite(r.weight)||r.weight<0||!Array.isArray(r.features)||!r.features.every(x=>typeof x==='string')||typeof r.related!=='boolean')return null;
+  out.set(r.id,{...r,features:r.features.slice()});
+ }
+ return out.size===ids.size?out:null;
+}
+function nativeMemoKey(snapshot,context){return JSON.stringify([snapshot,context?.runRef??null,context?.nativeDraftFingerprint??null]);}
+function createNativeAffinityProvider(api,contextFor){
+ let cache=null,inFlight=null;
+ const request=async(categoryKeys=[],shopIds=[],relicKeys=[])=>{
+  const context=contextFor(),snapshot=nativeSnapshot(api.state()?.run,context,categoryKeys,shopIds,relicKeys);
+  if(!snapshot||typeof api.command!=='function')return {status:'unavailable'};
+  const key=nativeMemoKey(snapshot,context);
+  if(cache?.key===key)return cache.result;
+  if(inFlight?.key===key)return inFlight.promise;
+  const promise=(async()=>{
+   try{
+    const reply=await api.command('mod:duelist-codex:native_weights',snapshot);
+    const current=contextFor(),latest=nativeSnapshot(api.state()?.run,current,categoryKeys,shopIds,relicKeys);
+    if(!latest||nativeMemoKey(latest,current)!==key)return {status:'stale'};
+    const rows=nativeResult(reply,snapshot);
+    if(!rows)return {status:'unavailable'};
+    const categories=validatedCategories(reply.categories,snapshot.categoryKeys);
+    const relics=validatedRelics(reply.relics,snapshot.relicKeys);
+    const relicWeights=validatedRelicWeights(reply.relicWeights,snapshot.run.relic_stock||[]);
+    const result={status:'available',rows,categories,relics,relicWeights};cache={key,result};return result;
+   }catch{return {status:'unavailable'};}
+  })();
+  inFlight={key,promise};try{return await promise;}finally{if(inFlight?.promise===promise)inFlight=null;}
+ };
+ return request;
+}
+function validatedCategories(value,keys){
+ if(!Array.isArray(value))return new Map();
+ const requested=new Set(keys),out=new Map();
+ for(const row of value){if(!requested.has(row?.key)||out.has(row.key)||!Number.isFinite(row.weight)||row.weight<0)return new Map();out.set(row.key,row.weight);}
+ return out.size===requested.size?out:new Map();
+}
+function validatedRelics(value,keys){
+ if(!Array.isArray(value))return new Map();const requested=new Set(keys),out=new Map();
+ for(const row of value){if(!requested.has(row?.key)||out.has(row.key)||typeof row.relevant!=='boolean'||!Number.isSafeInteger(row.matches)||row.matches<0)return new Map();out.set(row.key,{relevant:row.relevant,matches:row.matches});}
+ return out.size===requested.size?out:new Map();
+}
+// A separate raw weighted-slot factor, never a percentage or strategic score.
+function validatedRelicWeights(value,stock){
+ if(!Array.isArray(value)||!Array.isArray(stock))return new Map();
+ const requested=new Map(stock.map(row=>[row.key,row])),out=new Map();
+ for(const row of value){const entry=requested.get(row?.key);
+  if(!entry||out.has(row.key)||!Number.isFinite(row.base)||row.base<0||!Number.isFinite(row.boost)||row.boost<0||!Number.isFinite(row.weight)||row.weight<0||Math.abs(row.weight-row.base*row.boost)>1e-8*Math.max(1,row.weight)||row.scope!=='current-weighted-slot-factor'||row.retained!==entry.retained||row.guaranteed!==entry.guaranteed)return new Map();
+  out.set(row.key,{...row});
+ }
+ return out.size===requested.size?out:new Map();
+}
+// Native weights describe offer affinity, never the benefit of adding a card. Keep these axes separate.
+// A related signal can break a strategic tie, but cannot rescue a blocked or exhausted candidate.
+function affinityOrder(context,a,b){
+ const l=context.nativeAffinityRows?.get(a),r=context.nativeAffinityRows?.get(b);
+ if(!l||!r)return 0;
+ return Number(r.related)-Number(l.related)||r.weight-l.weight;
+}
+function rankNativeCandidates(rows,context,scoreFor){
+ const out=[];
+ for(const [id,native] of rows){const strategic=scoreFor(id);if(!strategic||strategic.mark===-1||strategic.owned<=strategic.inDeck||strategic.recommendation==='none')continue;
+  const target=strategic.copyAdvice?.target;if(Number.isFinite(target)&&strategic.inDeck>=target)continue;
+  const priority=(Number(strategic.score)||0)+(Number(strategic.balancePriority)||0);
+  out.push({id,native,strategic,priority});
+ }
+ const tier=c=>c.strategic.recommendation==='suggested'?0:1;
+ return out.sort((a,b)=>tier(a)-tier(b)||b.priority-a.priority||Number(b.native.related)-Number(a.native.related)||b.native.weight-a.native.weight||a.id-b.id);
+}
+// A native weight cannot make a useless card playable. Use it only as a last
+// tie-break between candidates the strategic model already considers usable.
+function nativeStrategicTie(a,b,context){
+ if(!context?.nativeAffinityRows||!a||!b||a.recommendation!==b.recommendation||!['suggested','conditional'].includes(a.recommendation)||a.mark===-1||b.mark===-1)return 0;
+ if(a.owned<=a.inDeck||b.owned<=b.inDeck||a.copyAdvice?.remaining===0||b.copyAdvice?.remaining===0)return 0;
+ const x=context.nativeAffinityRows.get(a.cardId),y=context.nativeAffinityRows.get(b.cardId);if(!x||!y)return 0;
+ return Number(y.related)-Number(x.related)||y.weight-x.weight;
+}
+
+/* Optional companion bridge. An explicit goal does not rewrite Codex's standard plan. */
+function goalConflict(ctx,id){
+ return ctx?.expedition?.rows?.get(id)?.kind==='conflict'||ctx?.expedition?.goal==='noextra'&&isExtra(ctx.index.get(id));
+}
+function goalPriority(ctx,id){
+ const r=ctx?.expedition?.rows?.get(id);
+ return r?.kind==='payoff'&&r.score>0?Math.min(6,Math.ceil(r.score/2)):0;
+}
+const EXPEDITION_GOAL_EVENT='codex-expedition:goal:v1';
+const EXPEDITION_GOALS={burn:['Burn (nessun danno da battaglia)','Burn (no battle damage)'],deckout:['Deck Out','Deck Out'],noextra:['Solo Main Deck','Main Deck only']};
+function expeditionEvidence(context){
+ const ids=context.poolCards.map(c=>Number(c.id)).filter(id=>Number.isSafeInteger(id)&&id>0),rows=new Map();let goal=null;
+ for(let i=0;i<ids.length;i+=200){let value=null;const chunk=ids.slice(i,i+200),asked=new Set(chunk);document.dispatchEvent(new CustomEvent(EXPEDITION_GOAL_EVENT,{detail:{cardIds:chunk,accept(result){value=result;}}}));
+  if(!value||value.schema!==1||!Object.hasOwn(EXPEDITION_GOALS,value.goal)||goal&&goal!==value.goal||!Array.isArray(value.rows))return null;goal=value.goal;
+  for(const row of value.rows){if(!asked.has(row?.id)||rows.has(row.id)||!Number.isFinite(row.score)||!['payoff','support','conflict'].includes(row.kind)||!Array.isArray(row.reasons)||!row.reasons.every(x=>typeof x==='string'))return null;rows.set(row.id,row);}
+ }
+ return goal?{goal,rows}:null;
+}
+function expeditionCandidates(context,evidence){
+ if(!evidence)return [];
+ const result=[];
+ for(const row of evidence.rows.values()){
+  const c=context.index.get(row.id),s=context.getScore(row.id,'deck');if(!c||!s||s.mark===-1||s.owned<=s.inDeck||row.score<=0||row.kind==='conflict'||s.inDeck>=cardCopyLimit(context,c))continue;
+  if(structuralTargetGate(c,context.deck)?.hard||s.warnings.some(w=>['engine-missing-response-cost','engine-missing-recovery-target','engine-conflict-gy','deck-at-limit','target-missing','materials-missing','fusion-extra-missing','xyz-missing-rankup-route','xyz-missing-recovery-route'].includes(w.code)))continue;
+  if(evidence.goal==='noextra'&&isExtra(c))continue;
+  result.push({...row,cardId:row.id,name:c.name,base:s.recommendation});
+ }
+ return result.sort((a,b)=>Number(b.kind==='payoff')-Number(a.kind==='payoff')||b.score-a.score||Number(b.base==='suggested')-Number(a.base==='suggested')||a.id-b.id);
+}
+function expeditionAdvice(context){
+ const evidence=expeditionEvidence(context);if(!evidence)return null;
+ const it=locale()==='it',box=el('details','dc-deck-fold dc-expedition-advice'),rows=expeditionCandidates(context,evidence).slice(0,4);box.append(el('summary','',`◇ Expedition · ${EXPEDITION_GOALS[evidence.goal][it?0:1]}`),el('p','dc-small',it?'Candidati per il tuo obiettivo. La strategia standard resta separata; controlla i requisiti prima di modificare il mazzo.':'Goal-specific candidates. The standard plan is separate; verify requirements before editing the deck.'));
+ if(!rows.length)box.append(el('p','dc-small',it?'Nessun nuovo candidato compatibile disponibile.':'No new compatible candidate available.'));
+ for(const row of rows){const line=el('div','dc-guide-item');line.append(el('span','dc-small',row.kind==='payoff'?(it?'Obiettivo':'Payoff'):(it?'Supporto':'Support')),cardDetailName(row,context));box.append(line);}
+ return box;
 }
 
 /* Whole-collection strategy discovery. Search families and connected pairs,
@@ -1241,7 +2421,7 @@ const spUnique=cs=>[...new Map(cs.map(c=>[c.id,c])).values()];
 const spCount=cs=>{const m=new Map();for(const c of cs)m.set(c.id,(m.get(c.id)||0)+1);return m;};
 const spSet=c=>(c?.data?.setcodes||[]).filter(n=>Number.isSafeInteger(n)&&n>0);
 const spCap=(ctx,c)=>Math.min(ctx.ownedCounts.get(c.id)||0,cardCopyLimit(ctx,c));
-const spEligible=(ctx,c)=>spCap(ctx,c)>0&&Number(ctx.marks[String(c.id)])!==-1;
+const spEligible=(ctx,c)=>!goalConflict(ctx,c.id)&&spCap(ctx,c)>0&&Number(ctx.marks[String(c.id)])!==-1;
 function spName(group){
  const counts=new Map();
  for(const c of group.cards)for(const m of spText(c).matchAll(/"([^"]+)"/g)){
@@ -1275,7 +2455,7 @@ function spPair(a,b,extras,ctx){
   if(spType(boss)&8388608){const p=xpPairRoute(boss,a,b);if(p&&!p.opponent)out.push({bossId:boss.id,method:p.method});continue;}
   if(!placement||!spSummonLock(a,boss)||!spSummonLock(b,boss))continue;
   if(spType(boss)&67108864&&spLevel(boss)===2&&materialHint(boss,[a,b],ctx)?.code==='materials-proxy')out.push({bossId:boss.id,method:'complementary-link-material'});
-  if(spType(boss)&8192&&spLevel(a)+spLevel(b)===spLevel(boss)&&Boolean(spType(a)&4096)!==Boolean(spType(b)&4096)&&!/cannot be used as a synchro material/.test(spText(a)+spText(b))&&materialHint(boss,[a,b],ctx)?.code==='materials-proxy')out.push({bossId:boss.id,method:'complementary-synchro-material'});
+  if(spType(boss)&8192&&Boolean(spType(a)&4096)!==Boolean(spType(b)&4096)&&!/cannot be used as a synchro material/.test(spText(a)+spText(b))&&materialHint(boss,[a,b],ctx)?.code==='materials-proxy')out.push({bossId:boss.id,method:'complementary-synchro-material'});
  }
  return out;
 }
@@ -1356,7 +2536,7 @@ function spRoles(c,scope,extras,ctx){
  const typed=resourceFit(c,scope).some(e=>e.points>=5);
  const gated=structuralTargetGate(c,scope);
  const luaScope=Boolean(c.data?.type);
- return {p,direct,starter,conditionalStarter,fusionAccess,materialCore,ext,recovery,universalRecovery,typed,hard:gated?.hard===true,body:p.normalBody||spNormal(c),luaScope};
+ return {p,direct,starter,conditionalStarter,fusionAccess,materialCore,ext,recovery,universalRecovery,typed,hard:gated?.hard===true||qFusionPayoffOwned(c,ctx)===false,body:p.normalBody||spNormal(c),luaScope};
 }
 function spMake(ctx,variant,pool,extras){
  const target=Math.max(ctx.planningMinimum,Math.min(ctx.balance.main||0,60)),coreIds=new Set(variant.cards.map(c=>c.id)),core=variant.cards.flatMap(c=>Array(Math.min(3,spCap(ctx,c))).fill(c));
@@ -1420,8 +2600,11 @@ function spMake(ctx,variant,pool,extras){
  const direct=available.filter(c=>routes.has(c.id));
  const climbs=extras.filter(c=>spType(c)&8192&&/non-tuner synchro monsters/i.test(c.desc||'')&&direct.some(x=>spType(x)&8192&&selected.some(t=>spType(t)&4096&&spLevel(t)+spLevel(x)===spLevel(c))));
  const rankedExtra=spUnique([...direct,...climbs,...available.filter(c=>!(spType(c)&8388608)||routes.has(c.id))]).map(c=>({c,v:(routes.get(c.id)||0)*8+(climbs.some(x=>x.id===c.id)?10:0)+(coreIds.has(c.id)?4:0)+(/quick effect|negate|destroy|return that target to the hand/i.test(c.desc||'')?4:0)+(ctx.deckCounts.has(c.id)?1:0)})).sort((a,b)=>b.v-a.v||a.c.id-b.c.id);
- const chosenExtra=rankedExtra.slice(0,Math.min(15,Math.ceil(target*.32))).map(x=>x.c);
- for(const c of ctx.deck.filter(c=>spExtra(c)&&Number(ctx.marks[String(c.id)])===1))if(!chosenExtra.some(x=>x.id===c.id)&&chosenExtra.length<15)chosenExtra.push(c);
+ const chosenExtra=rankedExtra.slice(0,Math.min(ctx.extraLimit??15,Math.ceil(target*.32))).map(x=>x.c);
+ for(const c of ctx.deck.filter(c=>spExtra(c)&&Number(ctx.marks[String(c.id)])===1))if(!chosenExtra.some(x=>x.id===c.id)&&chosenExtra.length<(ctx.extraLimit??15))chosenExtra.push(c);
+ // A Fusion method isn't a complete core unless it has an actual
+ // selected compatible Fusion recipe after final Main/Extra selection.
+ if(selected.some(c=>{const a=qFusionActivation(c);return a&&!chosenExtra.some(b=>(spType(b)&64)&&(!a.family||reqFamily(b,a.family))&&materialHint(b,[...selected,...chosenExtra],ctx)?.code==='materials-proxy');}))return null;
  return {main:selected,extra:chosenExtra};
 }
 function spEvaluate(ctx,variant,deck){
@@ -1491,7 +2674,7 @@ function evCopy(context,id,incoming){
  if(incoming)ids[at]=incoming;else ids.splice(at,1);
  const clone={...context,deckIds:ids,deck:ids.map(x=>context.index.get(x)).filter(Boolean),deckCounts:evCounts(ids)};
  // A hypothetical deck cannot inherit live scoring or cached quantities/guide/evolution.
- for(const k of ['cache','getScore','getGuide','guide','getEvolution','evolution','quantityProfiles'])delete clone[k];
+ for(const k of ['cache','getScore','getGuide','guide','getEvolution','evolution','quantityProfiles','nativeRows','nativeAffinityRows','nativeAffinityStatus','nativeRevision','physicalPool','selectedIndices','jointExtraBaseline','jointCollectionPlans'])delete clone[k];
  clone.synchroPlan=synchroIntent(clone);clone.xyzPlan=xyzIntent(clone);clone.balance=balanceSnapshot(clone);return clone;
 }
 function evResponse(card,profile){
@@ -1516,7 +2699,10 @@ function evContribution(row){
  let value=0;
  for(const e of row.evidence){
   if(e.code==='deck-reference'&&row.roles.some(r=>['search','extend','recover','interact','tuner'].includes(r)))value+=2;
-  if(['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-gy-setup','synchro-access'].includes(e.code))value+=Math.min(3,Number(e.points)||1);
+  // Ordinary revival material is substitutable; never protect every Level
+  // 2 body as a distinct engine. Actual Extra coverage is checked after cuts.
+  if(e.code==='synchro-revival-material')value+=2;
+  if(['synchro-material-extender','synchro-revival-extender','synchro-normal-extender','synchro-family-extender','synchro-gy-setup','synchro-access','synchro-token-payoff'].includes(e.code))value+=Math.min(3,Number(e.points)||1);
   if(e.code==='nominal-extra-role')value+=1;
   if(e.code.startsWith('xyz-')&&e.role)value+=Math.min(7,e.points||0);
   if(e.code.startsWith('resource-')||e.code.startsWith('engine-'))value+=Math.min(7,e.points||0);
@@ -1524,31 +2710,175 @@ function evContribution(row){
  }
  return Math.min(7,value);
 }
+// Compare independent level 1–4 bodies with the deck already at quota.
+// Count only structured, positive own-stat modifiers. Never credit a conditional
+// summon, a locked effect, an unowned copy or a printed target we do not have.
+function fieldStats(card, evidence) {
+ const gain=stat=>evidence.filter(e=>e.code==='relic-stat'&&e.stat===stat)
+   .reduce((n,e)=>n+Math.max(0,Number(e.value)||0),0);
+ return {atk:(Number(card.atk??card.data?.attack)||0)+gain('atk'),
+   def:(Number(card.defense??card.data?.defense)||0)+gain('def')};
+}
+function expendableNormal(ctx,card) {
+ if(!balNormal(card)||!(balType(card)&16)||balType(card)&(32|4096|16777216)||
+    Number(ctx.marks[card.id])===1)return false;
+ if(ctx.deckCounts.get(card.id)>1)return true;
+ return !ctx.deck.some(c=>c.id!==card.id&&(
+    exactMentions(c.desc||'').includes(normalize(card.name))||
+    /normal monster/i.test(c.desc||'')||describes(c,card)));
+}
+function bodyUpgrade(ctx,card,evidence,warnings){
+ if(!ctx.balance?.active||ctx.balance.main<ctx.planningMinimum||!balNormal(card)||
+   !Number.isFinite(card.atk)||card.atk<1400||warnings.some(w=>w.hard||EV_MISSING.has(w.code)||
+   ['player-avoid','deck-at-limit','copy-target-reached','summon-lock','xyz-fallback-body'].includes(w.code)))return null;
+ const stats=fieldStats(card,evidence);
+ // Bind the shortlist to this snapshot, not to the evolving run.
+ let choices=bodyOuts.get(ctx);
+ if(!choices){
+   choices=evUnique(ctx.deck).filter(c=>expendableNormal(ctx,c)).map(c=>({
+    id:c.id,...fieldStats(c,ctx.relics.flatMap(r=>relicMatches(c,r,ctx).hits))}));
+   bodyOuts.set(ctx,choices);
+ }
+ const replaced=choices.filter(old=>old.id!==card.id&&stats.atk>=old.atk+300&&stats.def>=old.def-300&&
+     stats.atk-old.atk+.35*(stats.def-old.def)>=400).sort((a,b)=>a.atk-b.atk||a.def-b.def);
+ return replaced.length?{cardIds:replaced.map(c=>c.id),atk:stats.atk,def:stats.def}:null;
+}
+const bodyOuts=new WeakMap();
 function evPower(c){return Math.max(0,Number(c?.atk??c?.data?.attack)||0)+Math.max(0,Number(c?.defense??c?.data?.defense)||0)*.35;}
+// A printed body is not equal to an accessible engine. Only promote a body
+// fallback over weak Normal Monsters when the actual stats materially improve.
+const evVanilla=c=>Boolean(evType(c)&16)&&!evExtra(c);
+function evBodyUpgrade(old,next,oldRow,nextRow){
+ if(!evVanilla(old)||evContribution(oldRow)>1||evContribution(nextRow)<evContribution(oldRow))return false;
+ const a=Number(old.atk??old.data?.attack)||0,d=Number(old.defense??old.data?.defense)||0,b=Number(next.atk??next.data?.attack)||0,e=Number(next.defense??next.data?.defense)||0;
+ // Do not exchange a useful defender for a trivial attacker stat increase.
+ return b>=a&&e>=d&&(b-a>=400||e-d>=500||evPower(next)-evPower(old)>=500);
+}
+function evLiveBodyRole(old,next,oldRow,nextRow,ctx){
+ if(!evVanilla(old)||evContribution(oldRow)>1||evVanilla(next))return false;
+ const a=balanceProfile(old,ctx.deck),b=balanceProfile(next,ctx.deck);
+ if(!b.normalBody||a.nominalAccess||a.directTutor||a.search||a.recovery||a.interaction)return false;
+ return b.nominalAccess||b.directTutor||b.search||b.recovery||nextRow?.evidence.some(e=>e.code==='engine-spell-counter-access');
+}
 function evMaterialMap(ctx){
  const out=new Map();for(const c of evUnique(ctx.deck.filter(evExtra)))out.set(c.id,materialHint(c,ctx.deck,ctx)?.code||'materials-unverified');return out;
 }
 function evProtected(ctx,c){
+ if((ctx.deckCounts.get(c.id)||0)===1&&(balType(c)&16)&&ctx.deck.some(other=>other.id!==c.id&&exactMentions(other.desc).includes(normalize(c.name))))return true;
  // Favorite marks and named loadout anchors remain user-owned decisions.
- if(Number(ctx.marks[String(c.id)])===1)return true;
+ if(Number(ctx.marks[String(c.id)])===1||goalPriority(ctx,c.id)>0&&ctx.deckCounts.get(c.id)===1)return true;
  // A character's starter collection is not sacred: weak signature cards may
  // be replaced. Preserve only actual high-value last-copy access/payoffs below.
  // Keep the last copy of an established distinct access or GY payoff. Its
  // nominal availability is not interchangeable with another random starter.
- return (ctx.deckCounts.get(c.id)||0)===1&&evGet(ctx,c.id)?.evidence.some(e=>['engine-cost-access','engine-gy-payoff','engine-banish-extender'].includes(e.code)&&e.points>=7);
+ return (ctx.deckCounts.get(c.id)||0)===1&&evGet(ctx,c.id)?.evidence.some(e=>['engine-cost-access','engine-gy-payoff','engine-banish-extender','engine-hand-placement'].includes(e.code)&&e.points>=7);
 }
 function evCandidateRole(c,p,row){
  return p.normalBody||p.interaction||p.search||p.draw||p.recovery||p.nominalAccess||evContribution(row)>0||evExtra(c);
 }
+function evTrimAssessment(ctx,card,row){
+ const p=balanceProfile(card,ctx.deck),t=evText(card),selected=ctx.deck.filter(c=>!evExtra(c));
+ const dead=evMissing(row).length>0;
+ const ritual=/\britual summon|\britual spell|\britual monster/.test(t);
+ const ritualLive=selected.some(c=>c.id!==card.id&&((evType(c)&128)&&evType(c)&1||evType(c)&2&&/ritual summon/.test(evText(c))));
+ const orphanRitual=ritual&&!ritualLive&&!ctx.signature.some(c=>c.id===card.id)&&evContribution(row)<=1;
+ const flipBounce=/^flip:.*(?:return|send).{0,80}(?:hand|owner.s hand)/.test(t);
+ const superiorFlip=flipBounce&&/\b(?:select|target) 1 monster/.test(t)&&selected.some(c=>c.id!==card.id&&/^flip:.*(?:up to|target) 2 monsters.*return.*hand/.test(evText(c)));
+ const slowRedundant=flipBounce&&ctx.balance.interaction>=Math.max(3,ctx.balance.interactionGoal)&&!ctx.signature.some(c=>c.id===card.id);
+ const core=p.tuner||p.directTutor||p.nominalAccess||p.recovery||p.search||p.draw||evContribution(row)>=3||ctx.signature.some(c=>c.id===card.id)&&evContribution(row)>=2;
+ return {dead,orphanRitual,superiorFlip,slowRedundant,core,weak:dead?10:orphanRitual?7:superiorFlip?6:slowRedundant?3:0};
+}
+function evIdentifiedCoreCount(ctx){
+ return ctx.deck.filter(c=>{if(evExtra(c))return false;const p=balanceProfile(c,ctx.deck);return !namedSummonGate(c,ctx)&&(p.directTutor||p.nominalAccess||p.recovery||p.search||p.draw||p.tuner||evContribution(evGet(ctx,c.id))>=3);}).length;
+}
 function evDeadSlots(ctx){
- return ctx.deck.filter(c=>!evExtra(c)&&!balanceProfile(c,ctx.deck).normalBody&&structuralTargetGate(c,ctx.deck)?.hard).length;
+ return ctx.deck.filter(c=>!evExtra(c)&&!balanceProfile(c,ctx.deck).normalBody&&(structuralTargetGate(c,ctx.deck)?.hard||namedSummonGate(c,ctx)||qFusionPayoffOwned(c,ctx)===false||gyBanishCostWarning(c,ctx)?.hard||printedSupportGate(c,ctx)?.hard)).length;
 }
 function evXyzReach(ctx){
  return ctx.xyzPlan?.paths.filter(p=>p.paths.length).length||0;
 }
+// Two distinct cards in an opening five, not a simulated resolution.
+// Only count unconditional hand deployment or an immediate Normal trigger.
+function evOpeningPairs(ctx){
+ const lines=new Map(),n=ctx.balance.main;
+ for(const c of evUnique(ctx.deck.filter(c=>!evExtra(c)))){
+  const spell=(balType(c)&BAL_BITS.SPELL)&&/^special summon 1 /.test(evText(c));
+  if(!spell&&!balNormal(c))continue;
+  for(const e of effectEdges(c)){
+   if(e.kind!=='summon'||e.zone!=='hand'||(spell?e.activationClause?.trim():!/^(when|if) this card is normal summoned: (you can )?$/.test(e.activationClause||'')))continue;
+   const targets=effectTargets(c,ctx.deck,e).filter(t=>t.id!==c.id&&balNormal(t));
+   if(!targets.length||evMissing(evGet(ctx,c.id)).length)continue;
+   const a=ctx.deckCounts.get(c.id),b=targets.reduce((sum,t)=>sum+ctx.deckCounts.get(t.id),0);
+   lines.set(c.id,{name:c.name,prob:1-openingMiss(n,a)-openingMiss(n,b)+openingMiss(n,a+b)});
+  }
+ }
+ return lines;
+}
+// Only waive the generic body test for understood text. An unclassified
+// effect may be the deck's starter even if the role parser has no tag.
+function evIsolatedNormal(ctx,c){
+ if(evVanilla(c))return true;
+ const text=evText(c);
+ if(/^if this card inflicts battle damage to your opponent by battle with a monster: gain lp equal to the battle damage inflicted\.?$/.test(text))return true;
+ const m=/^(?:when|if) this card is normal summoned: you can special summon 1 level \d+ or lower "([^"]+)" monster from your hand\.?$/.exec(text);
+ // Check the family name independently too: an effect parser may miss
+ // a hyphenated subfamily, so absence of parsed edges alone isn't proof.
+ return !!m&&!ctx.deck.some(x=>x.id!==c.id&&normalize(x.name).includes(normalize(m[1])))&&
+  effectEdges(c).some(e=>e.kind==='summon'&&e.zone==='hand'&&!effectTargets(c,ctx.deck,e).length);
+}
+function evMarginCut(before,after,c,row){
+ const a=before.balance,b=after.balance,p=balanceProfile(c,before.deck);
+ if(a.main<=before.planningMinimum||!balNormal(c)||!row||!evIsolatedNormal(before,c)||row.roles.some(r=>r!=='extend')||evContribution(row)||
+    p.tuner||p.directTutor||p.nominalAccess||p.namedAccess||p.draw||p.recovery||p.search||p.interaction||
+    before.signature.some(x=>x.id===c.id)||goalPriority(before,c.id)>0||
+    row.evidence.some(e=>e.code==='deck-reference'||e.code.startsWith('engine-')||e.code.startsWith('resource-')))return null;
+ // Never spend a known material or partner for a marginal density gain.
+ if(before.deck.some(x=>x.id!==c.id&&(exactMentions(x.desc).includes(normalize(c.name))||
+    effectEdges(x).some(e=>effectTargets(x,[c],e).length))))return null;
+ if(b.bodyGap>1||a.bodyGap||b.openingNoBody==null||
+    b.openingNoBody>.06||b.openingNoBody-a.openingNoBody>.013||
+    ['interaction','directTutor','nominalAccess','search','recovery','draw'].some(k=>b[k]<a[k]))return null;
+ // Credit a low-stat recruiter only as a spare Normal, never as an
+ // unconditional opening search. Require a real remaining Deck target.
+ if(b.bodyGap&&!after.deck.some(x=>balNormal(x)&&!balanceProfile(x,after.deck).normalBody&&
+   evGet(after,x.id)?.evidence.some(e=>e.code==='engine-battle-recruiter'&&e.cardIds?.some(id=>id!==x.id&&after.deckCounts.has(id)))))return null;
+ // Risk and pair access are separate estimates, not interchangeable points.
+ const lines=evOpeningPairs(before),next=evOpeningPairs(after);
+ let best=null;
+ for(const [id,line] of lines){
+  const prob=next.get(id)?.prob;
+  if(!prob||prob<line.prob)return null;
+  if(!best||prob-line.prob>best.delta)best={name:line.name,before:line.prob,after:prob,delta:prob-line.prob};
+ }
+ if(!best||best.delta<.005)return null;
+ return best;
+}
+// Compare exact same-type opening pair probabilities before and after a
+// replacement (not a hypothetical extra copy). Only no-Normal sequences
+// count here; this is a bounded risk trade-off, not proof of a winning hand.
+const evFreePairMemo=new WeakMap();
+function evFreePairAccess(ctx){
+ if(evFreePairMemo.has(ctx))return evFreePairMemo.get(ctx);
+ let result=new Map();const n=ctx.balance.main,counts=ctx.deckCounts;
+ for(const c of evUnique(ctx.deck.filter(xpXyz))){
+  const paths=xpPathsFor(c,ctx.deck,ctx).filter(p=>p.normalCost===0&&p.cards.length===2&&p.cards[0]!==p.cards[1]);
+  for(const path of paths){const key=c.id+':'+[...path.cards].sort((a,b)=>a-b).join(':');result.set(key,xpOpeningPair(n,counts.get(path.cards[0])||0,counts.get(path.cards[1])||0));}
+ }
+ evFreePairMemo.set(ctx,result);return result;
+}
+function evFreePlacementTrade(before,after,old,newCard,oldRow){
+ if(!newCard||!xpMain(newCard)||!xpMain(old)||evContribution(oldRow)>1||evProtected(before,old))return null;
+ const a=before.balance,b=after.balance;
+ if(b.bodyGap>a.bodyGap+1||b.openingNoBody==null||a.openingNoBody==null||b.openingNoBody>.065||b.openingNoBody-a.openingNoBody>.025)return null;
+ const prior=evFreePairAccess(before),next=evFreePairAccess(after);let best=null;
+ for(const [key,p] of prior)if((next.get(key)||0)+1e-8<p)return null;
+ for(const [key,p] of next)if(key.split(':').slice(1).map(Number).includes(newCard.id)){const from=prior.get(key)||0,delta=p-from;if(!best||delta>best.delta)best={from,to:p,delta};}
+ return best?.delta>=.02?best:null;
+}
 function evDelta(before,after,old,newCard,oldRow,newRow,baseMaterials,baseDiversity){
  if(!after)return null;
  const a=before.balance,b=after.balance,changes=[],reasons=[];
+ const margin=!newCard&&evMarginCut(before,after,old,oldRow),freeTrade=newCard&&evFreePlacementTrade(before,after,old,newCard,oldRow);
  let points=0;
  function add(code,from,to,weight,positive=true){
   if(from===to)return;
@@ -1557,10 +2887,11 @@ function evDelta(before,after,old,newCard,oldRow,newRow,baseMaterials,baseDivers
  }
  // Hard floor: cannot worsen a currently missing core resource or sacrifice an already
  // accessible selected Extra monster. This is intentionally conservative.
- if(b.main<Math.min(a.main,before.planningMinimum)||b.bodyGap>a.bodyGap||b.interactionGap>a.interactionGap||
+ if(b.main<Math.min(a.main,before.planningMinimum)||(b.bodyGap>a.bodyGap&&!margin&&!freeTrade)||b.interactionGap>a.interactionGap||
     b.directTutor<Math.min(2,a.directTutor)||b.nominalAccess<Math.min(3,a.nominalAccess)||b.recovery<Math.min(2,a.recovery)||b.draw<Math.min(1,a.draw)||b.search<Math.min(3,a.search))return null;
  if(a.tuners>0&&before.synchroPlan&&(!after.synchroPlan||b.tuners===0||b.nonTuners===0||b.tuners<a.tuners&&a.tuners<=Math.ceil(a.planningMinimum*.15)||b.nonTuners<a.nonTuners&&a.nonTuners<=a.tuners+2&&Number(old.level??old.data?.level)>0&&Number(old.level??old.data?.level)<=4))return null;
  if(evXyzReach(after)<evXyzReach(before))return null;
+ if(!qualityPreserved(before,after))return null;
  const materials=evMaterialMap(after);
  for(const [id,status] of baseMaterials)if(status==='materials-proxy'&&after.deckCounts.has(id)&&materials.get(id)!=='materials-proxy')return null;
  // A selected searcher or printed named gate must not lose a known partner. Inspect only
@@ -1575,8 +2906,20 @@ function evDelta(before,after,old,newCard,oldRow,newRow,baseMaterials,baseDivers
    if(evMissing(changed).some(w=>!previous.has(w)))return null;
   }
  }
- if(newCard){
-  const next=evProbe(after,newCard.id);
+  if(newCard){
+   const next=evProbe(after,newCard.id);
+   if(goalPriority(before,newCard.id)>goalPriority(before,old.id)){
+    points+=goalPriority(before,newCard.id)-goalPriority(before,old.id);reasons.push('evolve-goal');
+   }
+   const stronger=newRow?.evidence.find(e=>e.code==='body-upgrade');
+   const upgrade=stronger?.cardIds.includes(old.id);
+   if(stronger&&!upgrade&&newRow.score<=7&&evContribution(newRow)<=1)return null;
+   if(upgrade){
+    const from=fieldStats(old,oldRow.evidence),to=fieldStats(newCard,next.evidence);
+    points+=3+Math.min(3,Math.floor((to.atk-from.atk)/400));
+    changes.push({code:'evolve-body',before:from.atk,after:to.atk,delta:to.atk-from.atk});
+    reasons.push('evolve-body','evolve-power');
+   }
   if(evMissing(next).length)return null;
   if(evContribution(oldRow)>=4&&evContribution(next)<evContribution(oldRow)&&!(oldRow?.copyAdvice?.selected>oldRow?.copyAdvice?.target)&&!evMissing(oldRow).length)return null;
   // Do not replace an independent recommendation with an unreviewable summon lock.
@@ -1585,14 +2928,26 @@ function evDelta(before,after,old,newCard,oldRow,newRow,baseMaterials,baseDivers
   if(evExtra(old)&&baseMaterials.get(old.id)==='materials-proxy'&&materials.get(newCard.id)!=='materials-proxy')return null;
   add('evolve-connected',evContribution(oldRow),evContribution(next),1);
   const oldProfile=balanceProfile(old,before.deck),newProfile=balanceProfile(newCard,after.deck);
+  // A one-slot statistical deficit after a cautious cut is not a reason to
+  // trade an active engine role back for a generic body.
+  if(a.main>before.planningMinimum&&a.bodyGap===1&&a.openingNoBody!=null&&a.openingNoBody<=.06&&
+     newProfile.normalBody&&!evContribution(next)&&!next.roles.length&&evContribution(oldRow)>0&&!evMissing(oldRow).length)return null;
   // Preserve a known typed resource role against a generic body even if the body has higher ATK.
   if(oldRow?.evidence.some(e=>e.code.startsWith('resource-')&&e.points>=5&&e.targetCount>=2)&&!next.evidence.some(e=>e.code.startsWith('resource-')&&e.points>=5)&&!newProfile.nominalAccess&&!newProfile.directTutor&&!newProfile.recovery&&!newProfile.interaction)return null;
-  if(oldProfile.normalBody&&newProfile.normalBody&&evPower(newCard)-evPower(old)>=500&&evContribution(next)>=evContribution(oldRow)){
+  if(evLiveBodyRole(old,newCard,oldRow,next,after)){points+=3;reasons.push('evolve-connected');}
+  if(!upgrade&&oldProfile.normalBody&&newProfile.normalBody&&evPower(newCard)-evPower(old)>=500&&evContribution(next)>=evContribution(oldRow)){
    points+=2;reasons.push('evolve-power');
   }
   if(evExtra(old)&&baseMaterials.get(old.id)!=='materials-proxy'&&materials.get(newCard.id)==='materials-proxy'){points+=5;reasons.push('evolve-extra-access');}
+  // A full Main can improve by creating access to an owned Extra card that
+  // has not been selected yet. Recheck after the actual proposed removal.
+  if(!evExtra(old)&&!evExtra(newCard)&&before.deck.filter(evExtra).length<before.extraLimit){
+   const gains=(newRow?.evidence.find(e=>e.code==='extra-bridge')?.cardIds||[]).filter(id=>!before.deckCounts.has(id)&&materialHint(before.index.get(id),after.deck,after)?.code==='materials-proxy');
+   if(gains.length){points+=Math.min(5,3+gains.length);reasons.push('evolve-extra-access');}
+  }
  }
- add('evolve-bodies',a.bodyGap,b.bodyGap,4,false);
+ if(!margin&&!freeTrade)add('evolve-bodies',a.bodyGap,b.bodyGap,4,false);
+ if(freeTrade){points+=3;const pct=x=>Number((x*100).toFixed(2));changes.push({code:'evolve-free-placement',before:pct(freeTrade.from),after:pct(freeTrade.to),delta:pct(freeTrade.delta)},{code:'evolve-risk',before:pct(a.openingNoBody),after:pct(b.openingNoBody),delta:pct(b.openingNoBody-a.openingNoBody)});reasons.push('evolve-free-placement');}
  add('evolve-responses',a.interactionGap,b.interactionGap,4,false);
  add('evolve-diversity',baseDiversity,evDiversity(after),3);
  add('evolve-recovery',Math.min(2,a.recovery),Math.min(2,b.recovery),4);
@@ -1601,16 +2956,38 @@ function evDelta(before,after,old,newCard,oldRow,newRow,baseMaterials,baseDivers
  add('evolve-dependent',a.dependent,b.dependent,2,false);
  add('evolve-dead',evDeadSlots(before),evDeadSlots(after),8,false);
  add('evolve-xyz-routes',evXyzReach(before),evXyzReach(after),4);
+ if(before.synchroPlan&&after.synchroPlan){const qa=materialQuality(before),qb=materialQuality(after);add('evolve-token-material',qa.tokenCopies,qb.tokenCopies,3);add('evolve-hand-pair-density',Math.min(10,qa.deployablePairCopies),Math.min(10,qb.deployablePairCopies),.5);}
  const ow=evGet(before,old.id),excess=ow?.copyAdvice&&ow.copyAdvice.selected>ow.copyAdvice.target;
  if(excess&&(!newCard||newCard.id!==old.id)){points+=3;reasons.push('evolve-excess');}
  if(!newCard){
-  // A cut-only proposal must remain above the planning minimum and improve an
-  // explicit copy surplus or remove a non-body dependent card without weakening coverage.
-  const po=balanceProfile(old,before.deck);
-  if(a.main<=before.planningMinimum||evExtra(old)||po.normalBody||evContribution(oldRow)>1||(!excess&&!po.dependent))return null;
-  if(b.openingNoBody==null||a.openingNoBody==null||b.openingNoBody>a.openingNoBody)return null;
+  const po=balanceProfile(old,before.deck),assessment=evTrimAssessment(before,old,oldRow);
+  if(a.main<=before.planningMinimum||evExtra(old)||evProtected(before,old))return null;
+  // Do not universalize a low ATK/flip label. A cut must remove a dead,
+  // orphaned, explicitly redundant or over-target non-core slot.
+  if(!margin&&!excess&&!assessment.weak&&!(po.dependent&&evContribution(oldRow)<=1))return null;
+  // Quantity targets alone cannot prove that a live recruiter is expendable.
+  if(!assessment.dead&&(assessment.core||po.interaction||po.recovery||po.namedAccess||
+     oldRow.roles.some(r=>['search','recover','interact','tuner'].includes(r))||
+     oldRow.evidence.some(e=>e.code==='engine-battle-recruiter'&&e.cardIds?.some(id=>after.deckCounts.has(id)))))return null;
+  if(po.normalBody&&!assessment.dead&&a.bodyGap>0)return null;
+  if(b.openingNoBody==null||a.openingNoBody==null||(!margin&&b.openingNoBody>a.openingNoBody+1e-8)||evDiversity(after)<baseDiversity)return null;
+  if(margin){
+   const pct=x=>Number((x*100).toFixed(2));
+   changes.push({code:'evolve-pair',name:margin.name,before:pct(margin.before),after:pct(margin.after),delta:pct(margin.delta)},
+    {code:'evolve-risk',before:pct(a.openingNoBody),after:pct(b.openingNoBody),delta:pct(b.openingNoBody-a.openingNoBody)});
+   reasons.unshift('evolve-pair','evolve-risk');
+   // Do not rank this as a proven upgrade. Only retain a positive density case.
+   points+=1;
+  }
+  const coreBefore=evIdentifiedCoreCount(before),coreAfter=evIdentifiedCoreCount(after);
+  if(coreBefore>0&&coreAfter===coreBefore){
+   const from=1-openingMiss(a.main,coreBefore),to=1-openingMiss(b.main,coreAfter);
+   if(to>from){points+=2+Math.min(3,Math.floor((to-from)*100));changes.push({code:'evolve-density',before:Number((from*100).toFixed(1)),after:Number((to*100).toFixed(1)),delta:Number(((to-from)*100).toFixed(1))});reasons.push('evolve-density');}
+  }
+  if(assessment.weak){points+=assessment.weak;reasons.push(assessment.dead?'evolve-unusable':assessment.orphanRitual?'evolve-orphan':assessment.superiorFlip?'evolve-outclassed':'evolve-low-impact');}
   points+=1;reasons.push('evolve-size');
  }
+
  if(points<3||!reasons.length)return null;
  return {remove:{cardId:old.id,name:old.name,copies:1},add:newCard?{cardId:newCard.id,name:newCard.name,copies:1,newlyAcquired:before.newCardIds?.has(newCard.id)||false}:null,kind:newCard?'swap':'remove',section:evExtra(old)?'extra':'main',points,changes,reasons:[...new Set(reasons)],evidenceKind:'static-hypothesis'};
 }
@@ -1623,7 +3000,7 @@ function evPackageClone(context,outs,ins){
  for(const c of outs){const i=ids.indexOf(c.id);if(i<0)return null;ids.splice(i,1);}
  ids.push(...ins.map(c=>c.id));
  const next={...context,deckIds:ids,deck:ids.map(x=>context.index.get(x)).filter(Boolean),deckCounts:evCounts(ids)};
- for(const k of ['cache','getScore','getGuide','guide','getEvolution','evolution','quantityProfiles'])delete next[k];
+ for(const k of ['cache','getScore','getGuide','guide','getEvolution','evolution','quantityProfiles','nativeRows','nativeAffinityRows','nativeAffinityStatus','nativeRevision','physicalPool','selectedIndices','jointExtraBaseline','jointCollectionPlans'])delete next[k];
  next.synchroPlan=synchroIntent(next);next.xyzPlan=xyzIntent(next);next.balance=balanceSnapshot(next);
  return next;
 }
@@ -1636,14 +3013,16 @@ function evPackageMetrics(ctx,score){
 function evPackageSafe(before,after,outs,ins,baseMaterials,getScore){
  if(!after)return false;
  const a=before.balance,b=after.balance;
- if(a.main!==b.main||b.main<Math.min(a.main,before.planningMinimum)||b.bodyGap>a.bodyGap||b.interactionGap>a.interactionGap||
+ if(after.deck.filter(evExtra).length>(before.extraLimit??15)||a.main!==b.main||b.main<Math.min(a.main,before.planningMinimum)||b.bodyGap>a.bodyGap||b.interactionGap>a.interactionGap||
  b.directTutor<Math.min(2,a.directTutor)||b.nominalAccess<Math.min(3,a.nominalAccess)||b.recovery<Math.min(2,a.recovery)||b.draw<Math.min(1,a.draw)||b.search<Math.min(3,a.search))return false;
  if(before.synchroPlan&&(!after.synchroPlan||!b.tuners||!b.nonTuners||b.tuners<a.tuners&&a.tuners<=Math.ceil(a.planningMinimum*.15)))return false;
  if(evXyzReach(after)<evXyzReach(before))return null;
+ if(!qualityPreserved(before,after))return null;
  const materials=evMaterialMap(after);
  for(const [id,status] of baseMaterials)if(status==='materials-proxy'&&after.deckCounts.has(id)&&materials.get(id)!=='materials-proxy')return false;
  const cache=new Map(),probe=id=>{if(!cache.has(id))cache.set(id,evProbe(after,id));return cache.get(id);};
- for(const c of ins)if(evMissing(probe(c.id)).length||after.deckCounts.get(c.id)>cardCopyLimit(before,c)||after.deckCounts.get(c.id)>before.ownedCounts.get(c.id))return false;
+ for(const c of ins)if(goalConflict(before,c.id)||evMissing(probe(c.id)).length||after.deckCounts.get(c.id)>cardCopyLimit(before,c)||after.deckCounts.get(c.id)>before.ownedCounts.get(c.id))return false;
+ for(const c of ins){const earlier=xpNormalRevivalLine(c,before),later=xpNormalRevivalLine(c,after);if(earlier?.supplierIds.length&&!later?.supplierIds.length)return false;}
  for(const c of evUnique(after.deck)){
   if(ins.some(n=>n.id===c.id))continue;
   const prior=getScore(c.id),seen=new Set(evMissing(prior));
@@ -1657,7 +3036,7 @@ function evPackageSafe(before,after,outs,ins,baseMaterials,getScore){
  }
  return {probe};
 }
-function evPackageAdvice(context,removals,singles,baseMaterials,getScore){
+function* evPackageAdvice(context,removals,singles,baseMaterials,getScore){
  const open=context.poolCards.filter(c=>!evExtra(c)&&(context.ownedCounts.get(c.id)||0)>(context.deckCounts.get(c.id)||0)&&(context.deckCounts.get(c.id)||0)<cardCopyLimit(context,c)&&Number(context.marks[String(c.id)])!==-1);
  const byId=new Map(open.map(c=>[c.id,c])),seen=new Map();
  function addGroup(cards,links=[],extraOuts=[]){
@@ -1693,7 +3072,7 @@ function evPackageAdvice(context,removals,singles,baseMaterials,getScore){
   // silently hide a viable multi-card improvement.
   for(let i=1;i<=2;i++){const alt=eligible.slice(i,i+n);if(alt.length===n&&!sets.some(s=>s.map(c=>c.id).join(',')===alt.map(c=>c.id).join(',')))sets.push(alt);}
   for(const cuts of sets){
-   checked++;const after=evPackageClone(context,cuts,group.cards),safe=evPackageSafe(context,after,cuts,group.cards,baseMaterials,getScore);if(!safe)continue;
+   yield;checked++;const after=evPackageClone(context,cuts,group.cards),safe=evPackageSafe(context,after,cuts,group.cards,baseMaterials,getScore);if(!safe)continue;
    const now=evPackageMetrics(after,safe.probe),changes=[],weights={connected:1,dead:-8,xyzRoutes:4,bodyGap:-4,interactionGap:-4,diversity:3,access:4,recovery:3,draw:3,dependent:-2};
    let points=0;for(const [k,w] of Object.entries(weights)){const delta=(now[k]-base[k])*w;if(delta){points+=delta;changes.push({code:k,before:base[k],after:now[k],delta});}}
    // A directed pair is evidence only when the exact provider and target
@@ -1710,43 +3089,78 @@ function evPackageAdvice(context,removals,singles,baseMaterials,getScore){
  return {packages:best,checkedPackages:checked};
 }
 function deckEvolution(context,getScore=id=>evGet(context,id)){
+ const iterator=evolutionSteps(context,getScore);
+ for(;;){const step=iterator.next();if(step.done)return step.value;}
+}
+function* evolutionSteps(context,getScore=id=>evGet(context,id)){
  const b=context.balance;
  if(!b?.active||b.main<Math.min(12,b.planningMinimum)||b.main<b.planningMinimum&&!evDeadSlots(context))return {state:'building',proposals:[],checkedPairs:0,evidenceKind:'static-hypothesis'};
  const baseline=evMaterialMap(context),diversity=evDiversity(context),rows=[],removals=[],incomings=[];
  for(const c of evUnique(context.deck)){
+  yield;
   if(evProtected(context,c)||evExtra(c)&&baseline.get(c.id)==='materials-unverified')continue;
   const row=getScore(c.id),profile=balanceProfile(c,context.deck);
   if(!row)continue;
   const dead=evMissing(row).length>0||evExtra(c)&&baseline.get(c.id)!=='materials-proxy';
   const excess=row.copyAdvice&&row.copyAdvice.selected>row.copyAdvice.target;
   const orphan=profile.dependent&&!profile.namedAccess&&evContribution(row)===0&&!profile.interaction&&!profile.search&&!profile.recovery;
-  const weakness=(dead?20:0)+(orphan?9:0)+(excess?8:0)+(profile.dependent?3:0)-(profile.normalBody?2:0)-(profile.interaction?3:0)-evContribution(row);
+  const trimWeak=evTrimAssessment(context,c,row).weak;
+  const weakness=trimWeak+(expendableNormal(context,c)?Math.max(1,6-evPower(c)/500):0)+(dead?20:0)+(orphan?9:0)+(excess?8:0)+(profile.dependent?3:0)-(profile.normalBody?2:0)-(profile.interaction?3:0)-evContribution(row);
   removals.push({card:c,row,weakness});
  }
  for(const c of context.poolCards){
+  yield;
   const owned=context.ownedCounts.get(c.id)||0,selected=context.deckCounts.get(c.id)||0;
-  if(Number(context.marks[String(c.id)])===-1||owned<=selected||selected>=cardCopyLimit(context,c))continue;
+  if(goalConflict(context,c.id)||Number(context.marks[String(c.id)])===-1||owned<=selected||selected>=cardCopyLimit(context,c))continue;
   const row=getScore(c.id),profile=balanceProfile(c,context.deck);
-  if(!row||row.recommendation==='none'||row.copyAdvice&&row.copyAdvice.remaining<=0||!evCandidateRole(c,profile,row))continue;
+  if(!row||row.copyAdvice&&row.copyAdvice.remaining<=0||!evCandidateRole(c,profile,row)&&!goalPriority(context,c.id)&&!row.evidence.some(e=>e.code==='extra-bridge'))continue;
+  // A full body quota suppresses ordinary recommendation tags. Still compare
+  // a standalone body against actual weak vanilla slots; the marginal test
+  // below must prove improvement and preserve selected engine coverage.
+  if(row.recommendation==='none'&&!row.evidence.some(e=>e.code==='extra-bridge')&&(!profile.normalBody||!removals.some(x=>evBodyUpgrade(x.card,c,x.row,row)||evLiveBodyRole(x.card,c,x.row,row,context))))continue;
   if(evMissing(row).length)continue;
   if(evExtra(c)&&materialHint(c,context.deck,context)?.code!=='materials-proxy')continue;
-  const quality=evContribution(row)+Math.min(6,row.balancePriority||0)+(row.evidence.some(e=>e.code==='resource-material-trigger'||e.code==='resource-tuner-extension')?3:0)+(profile.interaction?2:0)+(profile.recovery?4:0)+(profile.directTutor?4:0)+(context.newCardIds?.has(c.id)?1:0)+Math.min(4,evPower(c)/1000);
+  const quality=(row.evidence.some(e=>e.code==='body-upgrade')?4:0)+evContribution(row)+Math.min(6,row.balancePriority||0)+(row.evidence.some(e=>e.code==='resource-material-trigger'||e.code==='resource-tuner-extension')?3:0)+(profile.interaction?2:0)+(profile.recovery?4:0)+(profile.directTutor?4:0)+(context.newCardIds?.has(c.id)?1:0)+Math.min(4,evPower(c)/1000);
   incomings.push({card:c,row,quality});
  }
  let checkedPairs=0;
+ if(b.main>b.planningMinimum)for(const old of removals.filter(x=>!evExtra(x.card))){
+  yield;checkedPairs++;const cut=evDelta(context,evCopy(context,old.card.id,null),old.card,null,old.row,null,baseline,diversity);if(cut)rows.push(cut);
+ }
  for(const extra of [false,true]){
+  if(extra&&context.deck.filter(evExtra).length<context.extraLimit)continue;
   const outs=removals.filter(x=>evExtra(x.card)===extra).sort((a,b)=>b.weakness-a.weakness||a.card.id-b.card.id).slice(0,extra?5:9);
-  const ins=incomings.filter(x=>evExtra(x.card)===extra).sort((a,b)=>b.quality-a.quality||a.card.id-b.card.id).slice(0,extra?6:14);
+  const ins=incomings.filter(x=>evExtra(x.card)===extra).sort((a,b)=>b.quality-a.quality||nativeStrategicTie(a.row,b.row,context)||a.card.id-b.card.id).slice(0,extra?6:14);
   for(const old of outs){
-   if(!extra&&b.main>b.planningMinimum){checkedPairs++;const cut=evDelta(context,evCopy(context,old.card.id,null),old.card,null,old.row,null,baseline,diversity);if(cut)rows.push(cut);}
-   for(const incoming of ins){if(incoming.card.id===old.card.id)continue;checkedPairs++;const swap=evDelta(context,evCopy(context,old.card.id,incoming.card.id),old.card,incoming.card,old.row,incoming.row,baseline,diversity);if(swap)rows.push(swap);}
+   for(const incoming of ins){if(incoming.card.id===old.card.id)continue;yield;checkedPairs++;const swap=evDelta(context,evCopy(context,old.card.id,incoming.card.id),old.card,incoming.card,old.row,incoming.row,baseline,diversity);if(swap)rows.push(swap);}
   }
  }
  // Alternatives are recomputed from one current snapshot; never present independent swaps as cumulative.
- rows.sort((a,b)=>b.points-a.points||Number(b.add?.newlyAcquired||false)-Number(a.add?.newlyAcquired||false)||a.remove.cardId-b.remove.cardId||(a.add?.cardId||0)-(b.add?.cardId||0));
+ const incomingRows=new Map(incomings.map(x=>[x.card.id,x.row]));
+ const weaknessById=new Map(removals.map(x=>[x.card.id,x.weakness]));
+ rows.sort((a,b)=>b.points-a.points||weaknessById.get(b.remove.cardId)-weaknessById.get(a.remove.cardId)||Number(b.add?.newlyAcquired||false)-Number(a.add?.newlyAcquired||false)||nativeStrategicTie(incomingRows.get(a.add?.cardId),incomingRows.get(b.add?.cardId),context)||a.remove.cardId-b.remove.cardId||(a.add?.cardId||0)-(b.add?.cardId||0));
  const proposals=[],outIds=new Set(),inIds=new Set();for(const row of rows){if(outIds.has(row.remove.cardId)||row.add&&inIds.has(row.add.cardId))continue;proposals.push(row);outIds.add(row.remove.cardId);if(row.add)inIds.add(row.add.cardId);if(proposals.length>=3)break;}
- const pack=evPackageAdvice(context,removals,rows,baseline,getScore);
- return {state:proposals.length||pack.packages.length?'review':'no-clear-upgrade',proposals,...pack,checkedPairs,evidenceKind:'static-hypothesis',independentAlternatives:true};
+ let trim=null;
+ if(b.main>b.planningMinimum){
+  const cutCandidates=rows.filter(p=>p.kind==='remove').sort((x,y)=>y.points-x.points||x.remove.cardId-y.remove.cardId);
+  let current=context;const cuts=[],reasons=[],changes=[];
+  // Retry physical duplicates against the reduced deck, never reuse a
+  // previous score. Keep a marginal trade-off separate from hard cuts.
+  for(const candidate of cutCandidates.flatMap(x=>Array(Math.min(3,context.deckCounts.get(x.remove.cardId))).fill(x))){
+   if(cuts.length>=3||current.balance.main<=current.planningMinimum)break;
+   const card=current.index.get(candidate.remove.cardId);if(!current.deckCounts.has(card.id)||evProtected(current,card))continue;
+   yield;const oldRow=evGet(current,card.id),after=evCopy(current,card.id,null),safe=evDelta(current,after,card,null,oldRow,null,evMaterialMap(current),evDiversity(current));
+   if(!safe||cuts.length&&safe.reasons.includes('evolve-pair'))continue;
+   // Recheck the original selected Extra endpoints against the cumulative cut.
+   const cumulativeMaterials=evMaterialMap(after);if([...baseline].some(([id,status])=>status==='materials-proxy'&&cumulativeMaterials.get(id)!=='materials-proxy'))continue;
+   cuts.push(safe.remove);reasons.push(...safe.reasons);changes.push(...safe.changes);current=after;
+   if(safe.reasons.includes('evolve-pair'))break;
+  }
+  if(cuts.length)trim={kind:'trim',section:'main',remove:cuts,add:[],points:cutCandidates[0]?.points||0,reasons:[...new Set(reasons)],changes:[{code:'evolve-size',before:b.main,after:current.balance.main,delta:b.main-current.balance.main},...changes],evidenceKind:'static-hypothesis'};
+ }
+ const pack=yield* evPackageAdvice(context,removals,rows,baseline,getScore);
+ const result={state:trim||proposals.length||pack.packages.length?'review':'no-clear-upgrade',trim,proposals,...pack,checkedPairs,evidenceKind:'static-hypothesis',independentAlternatives:true};
+ return typeof context.learnOrder==='function'?context.learnOrder(result,context):result;
 }
 
 /* Explicit, user-triggered native deck edits. Uses only documented draft
@@ -1829,12 +3243,132 @@ const srFinite = value => typeof value === 'number' && Number.isFinite(value);
 // These are narrower than a free-text match. Actual board, timing and native
 // summon restrictions still determine whether the effect can be used.
 const SR_SYNCHRO_RULES = Object.freeze({
+  rder_5d_08:{hash:'da4991ee',mechanic:'reuse-material-level-next-turn',window:'after-own-two-material-synchro-next-main1',limit:'once-turn',conditions:['exactly-two-synchro-materials','non-tuner-level-noted','face-up-own-monster-next-main1'],costs:[],locks:['until-end-of-next-turn'],results:['set-monster-level-to-recorded-non-tuner-level']},
+  rder_5d_07:{hash:'c396f76f',mechanic:'protect-reachable-synchro',window:'before-own-synchro-destroyed',limit:'once-turn',conditions:['own-synchro-would-be-destroyed-by-opponent-effect','free-monster-zone-at-end-phase'],costs:[],locks:['equipped-cards-leave-field'],results:['banish-until-end-phase-instead-of-destruction']},
+  rder_ar_065:{hash:'ebda4339',mechanic:'recycle-synchro-material',window:'after-own-synchro',limit:'once-turn',conditions:['card-in-hand','actual-material-in-gy'],costs:['place-hand-card-on-deck-bottom'],locks:[],results:['recover-used-synchro-material-to-hand']},
+  rder_5d_09:{hash:'e675cae7',window:'after-own-synchro',limit:'once-turn',conditions:['synchro-used-synchron','low-non-tuner-in-gy'],costs:[],locks:['defense-position','effects-negated','level-change-until-end-of-turn'],results:['revive-low-non-tuner','optional-level-plus-or-minus-one']},
+  rder_5d_19:{hash:'1766a6e8',window:'after-own-synchro',limit:'once-turn',conditions:['equip-spell-in-gy'],costs:[],locks:[],results:['recover-equip-spell','temporary-warrior-atk-if-recovered']},
   rder_5d_05:{hash:'9bafe5b4',window:'own-main',limit:'once-turn',conditions:['faceup-own-tuner','nominal-synchro-levels'],costs:[],locks:['until-end-of-turn'],results:['level-plus-or-minus-one']},
   cursed_rder_5d_12:{hash:'0136d71d',window:'own-main',limit:'once-turn',conditions:['faceup-own-non-tuner','synchro-materials-and-levels'],costs:['banish-repurposed-non-tuner-on-leaving-field'],locks:['no-other-extra-deck-special-summons-this-turn'],results:['treat-non-tuner-as-tuner']},
   rder_ar_066:{hash:'b2929cf5',window:'after-own-synchro-leaves-field',limit:'once-turn',conditions:['own-synchro-left-field','tuner-in-hand'],costs:[],locks:['defense-position'],results:['special-tuner-from-hand','conditional-return-to-hand']},
   rder_ar_173:{hash:'3a2671d5',window:'own-main',limit:'once-turn',conditions:['faceup-wind-tuner','different-original-name-wind-tuner-in-hand'],costs:['return-own-wind-tuner'],locks:['new-tuner-wind-synchro-material-only-this-phase'],results:['special-wind-tuner-from-hand']},
   rder_ar_261:{hash:'e748eddd',window:'after-own-synchro',limit:'once-turn',conditions:['synchro-used-insect-tuner','tuner-in-gy','faceup-own-battlewasp','opponent-attack-position-battle'],costs:['send-equipped-tuner-to-gy'],locks:[],results:['equip-tuner','change-opponent-to-defense']},
 });
+// Exact official 0.2.71 shop-effect definitions; use only selected copies and
+// explicit effect prerequisites. These are conditionals, not native affinity
+// or an executable duel check. Alternative/translated definitions abstain.
+const SR_SHOP_RULES = Object.freeze({
+  rder_ar_015:{hash:'85be3c6f',mechanic:'repeat-named-tribute-substitution',window:'after-own-named-material-tributed-then-later-bonding',limit:'once-turn',conditions:['first-bonding-tribute-must-succeed','later-bonding-activation','remembered-original-name-matches-later-cost','face-up-own-dinosaur-with-different-original-name'],costs:['tribute-substitute','forget-remembered-name'],locks:['no-more-names-remembered-this-turn'],results:['substitute-one-later-named-tribute']},
+  rder_ar_031:{hash:'af718083',mechanic:'typed-discard-recovery',window:'after-own-fiend-discarded-to-gy',limit:'once-turn',conditions:['actual-fiend-discard-to-gy','different-original-name-fiend-in-gy','recoverable-monster-can-be-discarded'],costs:[],locks:[],results:['recover-different-fiend-to-hand','then-discard-one-card']},
+  rder_5d_02:{hash:'4c1d23e2',mechanic:'destroyed-tuner-replacement',window:'after-own-tuner-destroyed-and-sent-to-gy',limit:'once-turn',conditions:['own-tuner-destroyed-and-sent-to-gy','non-tuner-in-hand-level-no-higher-than-destroyed-tuner'],costs:['place-destroyed-tuner-on-deck-bottom'],locks:[],results:['special-summon-non-tuner-from-hand']},
+  tactical_espionage:{hash:'67a5787c',window:'own-normal-summon',limit:'passive',conditions:['normally-summoned-monster'],costs:[],locks:['only-normal-summon-window'],results:['block-trap-activation']},
+  master_and_apprentice:{hash:'aafabcd9',window:'after-own-dark-magician-destroyed',limit:'once-turn',conditions:['own-dark-magician-destroyed','another-dark-magician-in-hand'],costs:[],locks:[],results:['special-dark-magician-from-hand-ignoring-summon-conditions']},
+  typhoon:{hash:'cfdd1456',window:'opponent-end-phase',limit:'once-turn',conditions:['own-spell-trap-on-field','opponent-spell-trap-on-field','own-destruction-payoff-available'],costs:[],locks:[],results:['destroy-own-spell-trap','destroy-opponent-spell-trap']},
+  attribute_dark:{hash:'814df872',window:'continuous',limit:'passive',conditions:['selected-dark-attribute-resource','selected-non-dark-compatible-monster'],costs:[],locks:['check-other-attribute-dependent-effects'],results:['convert-monsters-to-dark']},
+});
+const srName = c => String(c?.name||'').trim().toLowerCase();
+const srText = c => String(c?.desc||'').normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+const srMainMonster = c => srMonster(c)&&!srExtra(c);
+const srNormallyReachable = c => !/cannot be normal summoned|must (?:first )?be special summoned|must (?:first )?be ritual summoned/.test(srText(c));
+const srDarkMagician = c => srMainMonster(c)&&srArray(c?.data?.setcodes).some(code=>(Number(code)&0xfff)===0xa2&&(Number(code)&0x1000)!==0);
+// Exact named tribute requirements; no assumption that a generic family,
+// discard cost, shuffle or send-to-GY operation is a Tribute. First access
+// is evaluated in selected Main; owned extras only support a future plan.
+function srNamedTributeRecipe(card){
+  if(!(srType(card)&6)||!srName(card).startsWith('bonding - '))return null;
+  const match=/^tribute ((?:[1-3] "[^"]+"(?:, |,? and )?)+)(?: in your hand and\/or field)?; special summon 1 "([^"]+)"(?: or "([^"]+)")? from your hand, deck, or (?:gy|graveyard)/.exec(srText(card));
+  if(!match)return null;
+  return {card,costs:[...match[1].matchAll(/([1-3]) "([^"]+)"/g)].flatMap(m=>Array(Number(m[1])).fill(m[2])),payoff:[match[2],match[3]].filter(Boolean)};
+}
+function srRepeatTributeEvidence(deck,context){
+  const main=deck.filter(srMainMonster),recipes=deck.map(srNamedTributeRecipe).filter(Boolean);
+  const spare=srArray(context.poolCards).filter(c=>(context.ownedCounts?.get(c.id)||0)>(context.deckCounts?.get(c.id)||0)&&Number(context.marks?.[String(c.id)])!==-1&&cardCopyLimit(context,c)>(context.deckCounts?.get(c.id)||0));
+  const later=spare.map(srNamedTributeRecipe).filter(Boolean);
+  const startingSub=srArray(context.relics).some(r=>r.key==='rd_start_chemical_equation'&&relicFingerprint(r.description)==='f5e8535d');
+  const out=[];
+  for(const [i,r] of recipes.entries()){
+    const payoff=main.filter(c=>r.payoff.includes(srName(c)));if(!payoff.length)continue;
+    const free=[...main],used=[],missing=[];
+    for(const name of r.costs){const n=free.findIndex(c=>srName(c)===name);if(n<0)missing.push(name);else used.push(free.splice(n,1)[0]);}
+    if(missing.length&&!(startingSub&&missing.length===1&&['hydrogeddon','oxygeddon'].includes(missing[0])&&free.some(srNormallyReachable)&&['bonding - h2o','bonding - d2o'].includes(srName(r.card))))continue;
+    if(!used.some(srNormallyReachable))continue;
+    const next=[...recipes.filter((_,j)=>j!==i),...later];
+    // A repeatable self-recovery clause is a future activation source as well.
+    if(/while this card is in your gy: add this card to your hand/.test(srText(r.card)))next.push(r);
+    for(const n of next){
+      if(!main.some(c=>n.payoff.includes(srName(c))))continue;
+      const remembered=used.filter(c=>n.costs.includes(srName(c)));
+      if(!remembered.length)continue;
+      const dino=[];
+      for(const m of remembered){
+        const costs=[...n.costs];costs.splice(costs.indexOf(srName(m)),1);
+        const rest=[...main];let valid=true;
+        for(const name of costs){const j=rest.findIndex(c=>srName(c)===name);if(j<0){valid=false;break;}rest.splice(j,1);}
+        if(valid)dino.push(...rest.filter(c=>egRace(c)==='dinosaur'&&srNormallyReachable(c)&&srName(c)!==srName(m)));
+      }
+      if(!dino.length)continue;
+      // The material graph remains conditional: actual board, repeat access and
+      // first successful tribute cannot be inferred. Future owned card names
+      // are not included among selected evidence.
+      out.push(r.card,...used,...dino,...payoff);
+    }
+  }
+  return out;
+}
+function srTypedDiscardEvidence(main,deck){
+  const fiends=main.filter(c=>egRace(c)==='fiend');
+  if(new Set(fiends.map(srName)).size<2)return [];
+  const outlets=deck.filter(c=>!srExtra(c)&&(
+    /(?:you (?:can|must) discard|^discard|then discard|each player discards|; discard) (?:1 |2 )?(?:cards?|fiend(?:-type)? monsters?)(?: from your hand)?(?:[;,.]|$)/.test(srText(c))||
+    (egRace(c)==='fiend'&&/you can discard this card[;.]/.test(srText(c)))
+  ));
+  // Mere GY send, a discard-triggered monster, or a Dinosaur self-discard
+  // does not supply the Fiend discard event. This remains a nominal outlet.
+  return outlets.length?[...outlets,...fiends]:[];
+}
+function srShopEvidence(key,deck,context){
+  const main=deck.filter(srMainMonster);
+  if(SR_SHOP_RULES[key]?.mechanic==='repeat-named-tribute-substitution')return srRepeatTributeEvidence(deck,context);
+  if(SR_SHOP_RULES[key]?.mechanic==='typed-discard-recovery')return srTypedDiscardEvidence(main,deck);
+  if(SR_SHOP_RULES[key]?.mechanic==='destroyed-tuner-replacement'){
+    const tuners=main.filter(c=>srTuner(c)&&srLevel(c)>0&&srLevel(c)<=4&&srNormallyReachable(c)&&!(srType(c)&(16384|16777216))&&!/banish (?:it|this card) when it leaves the field/.test(srText(c)));
+    const bodies=main.filter(c=>!srTuner(c)&&srLevel(c)>0&&egCanSpecial(c));
+    const pairs=tuners.flatMap(t=>bodies.filter(b=>srLevel(b)<=srLevel(t)).map(b=>[t,b]));
+    return pairs.flat();
+  }
+  if(key==='tactical_espionage')return main.filter(c=>srNormallyReachable(c)&&srLevel(c)>0&&srLevel(c)<=4);
+  if(key==='master_and_apprentice'){
+    const names=main.filter(srDarkMagician);
+    // Need two separate physical monsters: one trigger and one hand target.
+    // A special-only monster can be a payoff, not the sole trigger evidence.
+    return names.length>=2&&names.some(srNormallyReachable)?names:[];
+  }
+  if(key==='typhoon'){
+    const ownDestruction=deck.filter(c=>!srExtra(c)&&(
+      ((srType(c)&6)!==0&&(
+        srName(c)==='dark coffin'&&/when this face-down card is destroyed and sent to the (?:graveyard|gy)/.test(srText(c))||
+        srName(c)==='wild tornado'&&/if this set card is destroyed and sent to the (?:graveyard|gy)/.test(srText(c))||
+        srName(c)==='blast with chain'&&/if this card is destroyed by a card effect while equipped/.test(srText(c))&&main.length>0||
+        srName(c)==='geartown'&&/when this card is destroyed and sent to the (?:graveyard|gy)/.test(srText(c))&&main.some(m=>srName(m).includes('ancient gear'))
+      ))||
+      (srMainMonster(c)&&srName(c).startsWith('artifact ')&&/during your opponent's turn, if this set card in the spell & trap zone is destroyed and sent to your (?:graveyard|gy): special summon it/.test(srText(c)))
+    ));
+    return ownDestruction;
+  }
+  if(key==='attribute_dark'){
+    const nonDark=main.filter(c=>c.attribute&&String(c.attribute).toUpperCase()!=='DARK'&&srNormallyReachable(c)&&Number.isFinite(Number(c?.atk??c?.data?.attack)));
+    const atk=c=>Number(c?.atk??c?.data?.attack);
+    const compatible=deck.filter(c=>
+      (srName(c)==='mystic tomato'&&/special summon 1 dark monster with 1500 or less atk from your deck/.test(srText(c))&&nonDark.some(m=>atk(m)>=0&&atk(m)<=1500))||
+      (srName(c)==='crush card virus'&&/tribute 1 dark monster with 1000 or less atk/.test(srText(c))&&nonDark.some(m=>atk(m)>=0&&atk(m)<=1000))||
+      (srName(c)==='deck devastation virus'&&/tribute 1 dark monster with 2000 or more atk/.test(srText(c))&&nonDark.some(m=>atk(m)>=2000))||
+      (srName(c)==='allure of darkness'&&/banish 1 dark monster from your hand/.test(srText(c))&&nonDark.length>0)
+    );
+    // A generic DARK deck is not evidence that conversion creates value.
+    return compatible.length?compatible:[];
+  }
+  return [];
+}
 const srLevel = card => Number(card?.level ?? card?.data?.level) || 0;
 const srTuner = card => Boolean(srType(card)&4096);
 const srSynchro = card => Boolean(srType(card)&8192);
@@ -1847,7 +3381,50 @@ function srSynchroEvidence(key,deck){
   if (!targets.length) return [];
   // Nominal two-material options only. Not a script-level legality proof.
   const levelPair=(tuners,bodies,targets,deltas)=>tuners.filter(t=>bodies.some(b=>deltas.some(d=>srLevel(t)+d>0&&targets.some(x=>srLevel(t)+d+srLevel(b)===srLevel(x)))));
-  if (key==='rder_5d_05') return levelPair(tuners,bodies,targets,[-1,1]);
+  // Evaluate the source/target together using the printed material parser.
+  // Synchron may be either a Tuner or non-Tuner; one low eligible
+  // non-Tuner used by a supported direct recipe is an actual GY resource.
+  // This is a static material hypothesis, not a simultaneous-combo proof.
+  if(key==='rder_5d_09'){
+    const rows=[];
+    for(const tuner of tuners){
+      const available=[tuner,...bodies];
+      for(const payoff of targets){
+        const hint=directSynchroHint(payoff,available);
+        if(hint.code!=='materials-proxy')continue;
+        const used=available.filter(c=>hint.materials.includes(c.id));
+        const source=used.filter(c=>rgSet(c,4119));
+        const targets=used.filter(c=>!srTuner(c)&&srLevel(c)<=4&&srLevel(c)>0);
+        if(source.length&&targets.length)rows.push(...source,...targets);
+      }
+    }
+    return [...new Map(rows.map(c=>[c.id,c])).values()];
+  }
+  if(key==='rder_5d_19'){
+    const equips=deck.filter(c=>Boolean(srType(c)&2)&&Boolean(srType(c)&262144));
+    return equips.length&&targets.some(c=>directSynchroHint(c,main).code==='materials-proxy')?equips:[];
+  }
+  const mechanic=SR_SYNCHRO_RULES[key]?.mechanic;
+  if(mechanic==='protect-reachable-synchro'||mechanic==='recycle-synchro-material'){
+    const reachable=targets.map(boss=>({boss,hint:directSynchroHint(boss,main)})).filter(({hint})=>hint.code==='materials-proxy');
+    if(mechanic==='protect-reachable-synchro')return reachable.map(({boss})=>boss);
+    // Tokens cannot be recovered, Pendulums don't go to GY when used from
+    // field, and a material that explicitly banishes itself is unreliable.
+    // Physical monster copies which can be recovered are the evidence, not
+    // generic Synchro count or the mere presence of a Tuner.
+    return main.filter(c=>!(srType(c)&(16384|16777216))&&!/banish it when it leaves the field|banish this card when it leaves the field/.test(srText(c))&&reachable.some(({hint})=>hint.materials.includes(c.id)));
+  }
+  const atLevel=(c,level)=>({...c,level,data:{...c.data,level}});
+  const compatible=(t,b,changed=null)=>targets.some(x=>directSynchroHint(x,changed||[t,b]).code==='materials-proxy');
+  if(mechanic==='reuse-material-level-next-turn'){
+    const seeds=new Set();for(const t of tuners)for(const b of bodies)if(compatible(t,b))seeds.add(srLevel(b));
+    const rows=[];for(const seed of seeds)for(const t of tuners)for(const b of bodies){
+      const unlock=(changed,other)=>targets.some(boss=>directSynchroHint(boss,[changed,other]).code==='materials-proxy'&&directSynchroHint(boss,[t,b]).code!=='materials-proxy');
+      if(srLevel(t)!==seed&&unlock(atLevel(t,seed),b))rows.push(t);
+      if(srLevel(b)!==seed&&unlock(atLevel(b,seed),t))rows.push(b);
+    }return rows;
+  }
+  if (key==='rder_5d_05') return tuners.filter(t=>bodies.some(b=>[-1,1].some(d=>srLevel(t)+d>0&&compatible(t,b,[atLevel(t,srLevel(t)+d),b]))));
   if (key==='cursed_rder_5d_12'){
     return bodies.filter((t,i)=>bodies.some((b,j)=>i!==j&&targets.some(x=>srLevel(t)+srLevel(b)===srLevel(x))));
   }
@@ -1867,17 +3444,17 @@ function shopRelicAdvice(key, context) {
   key = String(key ?? '');
   const raw = context.routeCatalog?.artifacts?.[key];
   const info = context.routeCatalog?.artifactInfo?.[key];
-  const knownRule = Object.hasOwn(RELIC_GRAPH,key) || Object.hasOwn(SR_SYNCHRO_RULES,key);
+  const knownRule = Object.hasOwn(RELIC_GRAPH,key) || Object.hasOwn(SR_SYNCHRO_RULES,key) || Object.hasOwn(SR_SHOP_RULES,key);
   const result = {
     relicId: key, name: String(Array.isArray(raw) ? raw[0] : raw?.name || key),
-    known: Boolean(raw && (info || knownRule)), recommendation: 'none', points: 0,
+    known: Boolean(raw), assessment:'not-assessed', recommendation: 'none', points: 0,
     evidenceKind: 'static-hypothesis', statMatches: [], conditionalMatches: [],
     warnings: [], ownedRelics: srArray(context.relics).map(relic => relic.key),
     selectedCount: srArray(context.deck).length,
   };
   if (!result.known) return result;
   if (result.ownedRelics.includes(key)) {
-    result.warnings.push('already-owned'); return result;
+    result.assessment='already-owned';result.warnings.push('already-owned'); return result;
   }
   const relic = {
     key, name: result.name, info:info || {},
@@ -1891,22 +3468,22 @@ function shopRelicAdvice(key, context) {
   const fusionOnly = ownLock('cursed_rd_cold_forged_pact','534b508f');
   const synchroDependent = Object.hasOwn(SR_SYNCHRO_RULES,key) || ['rd_attunement','rd_start_nordic_feast','rd_start_recursion'].includes(key);
   if ((noExtra||fusionOnly)&&synchroDependent || noExtra&&key==='fusion_gate') {
-    result.warnings.push(noExtra?'owned-relic-extra-deck-lock':'owned-relic-fusion-only-lock'); return result;
+    result.assessment='blocked';result.warnings.push(noExtra?'owned-relic-extra-deck-lock':'owned-relic-fusion-only-lock'); return result;
   }
   const deck = srArray(context.deck).filter(c=>!srExtra(c)||(!noExtra&&(!fusionOnly||Boolean(srType(c)&64))));
   const monsters = deck.filter(srMonster);
   const mainMonsters = monsters.filter(card => !srExtra(card));
   const distinct = new Map(deck.map(card => [card.id, card]));
-  const synchroRule = SR_SYNCHRO_RULES[key];
-  if (synchroRule && relicFingerprint(relic.description)!==synchroRule.hash) {
-    result.warnings.push('changed-definition'); return result;
+  const synchroRule = SR_SYNCHRO_RULES[key], shopRule = SR_SHOP_RULES[key];
+  if ((synchroRule || shopRule) && relicFingerprint(relic.description)!==(synchroRule || shopRule).hash) {
+    result.assessment='changed-definition';result.warnings.push('changed-definition'); return result;
   }
   let mainPositive = 0, penalty = 0, statConditional = false;
   for (const card of distinct.values()) {
     const copies = deck.filter(c => c.id === card.id).length;
     const match = relicMatches(card, relic, context);
     if (match.graph.status === 'changed-definition') {
-      result.warnings = ['changed-definition']; return result;
+      result.assessment='changed-definition';result.warnings = ['changed-definition']; return result;
     }
     const stats = match.hits.filter(hit => ['relic-stat','relic-penalty','relic-conditional'].includes(hit.code));
     if (stats.length) result.statMatches.push({cardId:card.id,name:card.name,copies,extra:srExtra(card),stats});
@@ -1923,6 +3500,39 @@ function shopRelicAdvice(key, context) {
         graph:{...synchroRule,rule:key,fingerprint:synchroRule.hash,status:'conditional',nodes:[{role:'nominal-synchro-resource',status:'conditional',requirements:[]}]}});
     }
   }
+  if (shopRule) {
+    for (const card of new Map(srShopEvidence(key,deck,context).map(c=>[c.id,c])).values()) {
+      result.conditionalMatches.push({cardId:card.id,name:card.name,copies:deck.filter(c=>c.id===card.id).length,
+        graph:{...shopRule,rule:key,fingerprint:shopRule.hash,status:'conditional',nodes:[{role:'selected-effect-resource',status:'conditional',requirements:[]}]}});
+    }
+  }
+  // Complement exact audited ID/fingerprint rules with full typed clauses.
+  // Existing native structured-stat benefits remain authoritative and are not
+  // counted twice. Unknown definitions and owned-only future resources earn 0.
+  let typed=null;
+  if(!knownRule&&(compileRelicSemantic(relic.description)||compileRelicPartial(relic.description))){
+    const ownedFuture=[];
+    for(const c of srArray(context.poolCards)){
+      if(Number(context.marks?.[String(c.id)])===-1||goalConflict(context,c.id)||srExtra(c)&&(noExtra||fusionOnly&&!(srType(c)&64)))continue;
+      const remaining=Math.max(0,Math.min(context.ownedCounts?.get(c.id)||0,cardCopyLimit(context,c))-(context.deckCounts?.get(c.id)||0));
+      for(let i=0;i<remaining&&ownedFuture.length<60;i++)ownedFuture.push(c);
+    }
+    const routeCache=new WeakMap();
+    const extraRoute=(boss,cards)=>{if(srExtra(boss)&&(noExtra||fusionOnly&&!(srType(boss)&64)))return null;let map=routeCache.get(cards);if(!map){map=new Map();routeCache.set(cards,map);}if(!map.has(boss.id)){const hint=materialHint(boss,cards,context);map.set(boss.id,(srType(boss)&8388608)&&(!hint||hint.code!=='materials-proxy'||hint.route==='same-level-copies')?(rsTypedXyzRoute(boss,cards,context)||hint):hint);}return map.get(boss.id);};
+    const xyzPair=(x,a,b)=>{if(noExtra||fusionOnly||!smPairFits(a,b))return false;const spec=xpMaterials(x);return Boolean((rsXyzPairAccepted(x,a,b,context)||spec?.need===2&&spec.accept(a)&&spec.accept(b)&&xpLevel(a)===spec.level&&xpLevel(b)===spec.level)&&!/cannot be used as (?:a )?xyz material/i.test(srText(a))&&!/cannot be used as (?:a )?xyz material/i.test(srText(b)));};
+    typed=evaluateRelicSemantic(relic,context,{deck,extraRoute,xyzPair,ownedCards:ownedFuture});
+    result.semantic={...typed,evidenceCards:typed.evidenceCards.map(c=>({id:c.id,name:c.name}))};
+    if(typed.points>0&&typed.mechanic!=='passive-typed-stat')for(const card of typed.evidenceCards){
+      result.conditionalMatches.push({cardId:card.id,name:card.name,copies:deck.filter(c=>c.id===card.id).length,graph:{status:'conditional',rule:typed.mechanic,window:typed.limit,limit:typed.limit,conditions:typed.conditions,costs:typed.costs,locks:typed.locks,results:typed.payoff,nodes:[{role:'typed-selected-resource',status:'conditional',requirements:[]}]}});
+    }
+  }
+  result.assessment=knownRule?'audited-rule':typed?.status!=='not-assessed'&&typed?typed.status:srArray(info?.stats).length?'partial-structured-stat':'not-assessed';
+  // A partial rule veto must survive the independent structured stat path.
+  // Keep the unscored evidence for inspection but never convert it to a badge.
+  if(typed?.status==='partial-unscored'){
+    result.warnings.push('unverified-other-effect');
+    return result;
+  }
   const supported = result.conditionalMatches.filter(row => row.graph.status === 'conditional');
   const positive = result.statMatches.filter(row => row.stats.some(hit => hit.code === 'relic-stat'));
   const allPositive = positive.reduce((sum,row) => sum + row.copies,0);
@@ -1934,24 +3544,48 @@ function shopRelicAdvice(key, context) {
   // conditional on summoning; graph nodes have explicit conditions and locks.
   const direct = mainPositive >= 2 && mainPositive / Math.max(1,mainMonsters.length) >= .35;
   const simpleEffect = ['atk','def','both'].includes(info?.effect);
-  const graphKnown = Object.hasOwn(RELIC_GRAPH,key) || Boolean(synchroRule);
-  const unknownSpecialEffect = !simpleEffect && !graphKnown;
+  const graphKnown = Object.hasOwn(RELIC_GRAPH,key) || Boolean(synchroRule || shopRule);
+  const typedAssessed=typed&&typed.status!=='not-assessed';
+  const unknownSpecialEffect = !simpleEffect && !graphKnown && !typedAssessed;
   if (unknownSpecialEffect && allPositive) result.warnings.push('unverified-other-effect');
-  const hasEvidence = allPositive > 0 || supported.length > 0;
+  const hasEvidence = allPositive > 0 || supported.length > 0 || (typed?.points||0)>0;
   if (!hasEvidence) return result;
   const ratio = mainPositive / Math.max(1,mainMonsters.length);
   result.points = Math.max(0, Math.min(10,
     Math.round(ratio * 6) + Math.min(2,supported.length) + (allPositive > mainPositive ? 1 : 0) - Math.min(6,penalty*2)));
+  if(!penalty&&typed?.mechanic==='passive-typed-stat'&&typed.confidence==='typed-static-hypothesis')result.points=typed.points;
+  else if(!penalty&&typed?.points>0)result.points=Math.max(result.points,typed.points);
   if (!result.points) return result;
-  if (direct && simpleEffect && !penalty && !statConditional && !graphKnown && !result.fusionRecipe.length) result.recommendation = 'suggested';
+  if (direct && simpleEffect && !penalty && !statConditional && !graphKnown && !result.fusionRecipe.length && !String(typed?.status||'').startsWith('partial')) result.recommendation = 'suggested';
   else if (!penalty) result.recommendation = 'conditional';
+  // Compatibility is not strategic utility: DEF-only passive buffs do not
+  // accelerate a summon engine or improve attacks in a typical offensive deck.
+  const positiveStats=positive.flatMap(r=>r.stats.filter(h=>h.code==='relic-stat'));
+  const pureDefense=!graphKnown&&!supported.length&&(typed?.mechanic==='passive-typed-stat'||simpleEffect)&&positiveStats.length&&positiveStats.every(h=>h.stat==='def');
+  if(pureDefense&&!penalty){
+    const explicitDefense=mainMonsters.filter(c=>/attack while in (?:face-up )?defense position|(?:apply|using|uses?) (?:its|this card's|their) def (?:for|during) damage calculation/i.test(srText(c)));
+    const defensiveBodies=mainMonsters.filter(c=>Number(c.defense??c.def??c.data?.defense)>=1800&&Number(c.defense??c.def??c.data?.defense)>Number(c.atk??c.data?.attack)&&(/\bflip:|when this card is flipped|destroyed by battle|defense position/i.test(srText(c))));
+    if(explicitDefense.length && direct){result.points=Math.max(result.points,4);result.recommendation='suggested';}
+    else if(defensiveBodies.length<Math.max(3,Math.ceil(mainMonsters.length*.3))){result.points=Math.min(result.points,1);result.recommendation='conditional';result.warnings.push('defense-only-no-selected-payoff');}
+  }
+  // Fork supplies a fresh material plus level control after a reachable Synchron
+  // Synchro. Unlike generic protection, its evidence recycles the actual line.
+  if(key==='rder_5d_09'&&supported.length>=2&&!penalty){result.recommendation='suggested';result.points=Math.max(5,result.points);}
+  // Repeated protection or material recycling merits conditional strategic
+  // weight with multiple independent reachable resources; no board promise.
+  if(synchroRule?.mechanic==='protect-reachable-synchro'&&!penalty)result.points=Math.max(result.points,supported.length>=2?4:3);
+  if(synchroRule?.mechanic==='recycle-synchro-material'&&!penalty)result.points=Math.max(result.points,supported.length>=2?4:3);
+  if((shopRule?.mechanic==='destroyed-tuner-replacement'||synchroRule?.mechanic==='reuse-material-level-next-turn')&&!penalty)result.points=Math.max(result.points,supported.length>=2?4:3);
+  if(['repeat-named-tribute-substitution','typed-discard-recovery'].includes(shopRule?.mechanic)&&supported.length&&!penalty)result.points=Math.max(result.points,3);
   return result;
 }
 
-function shopRelicMarket(item, tile, art) {
-  if (item.sold || tile.classList.contains('sold') || art.querySelector('.purchase-check[disabled]')) return 'sold-or-locked';
+function shopRelicMarket(item, tile, art, run, currency) {
+  if (item.sold || tile.classList.contains('sold')) return 'sold-or-locked';
   if (tile.classList.contains('banish-armed') || tile.classList.contains('banish-asked')) return 'banish-pending';
   if (tile.classList.contains('fx-cant-afford')) return 'cannot-afford';
+  if(currency==='gold'&&srFinite(run?.gold)&&srFinite(item.price)&&item.price>run.gold)return 'cannot-afford';
+  if (art.querySelector('.purchase-check[disabled]')) return 'sold-or-locked';
   // The actual game uses gold or LP currency, selection can change price, and
   // reroll-retained .relic-locked remains legally purchasable. Trust the native control.
   if (!art.querySelector('.purchase-check')) return 'unknown';
@@ -1966,11 +3600,17 @@ function shopRelicSummary(row, italian) {
   const stat = row.statMatches.filter(r => r.stats.some(s => s.code === 'relic-stat')).map(r => r.name);
   const nodes = row.conditionalMatches.filter(r => r.graph.status === 'conditional');
   const names = srUnique([...stat,...nodes.map(r=>r.name)]).slice(0,4);
-  const constraints = srUnique(nodes.flatMap(r => [...r.graph.conditions,...r.graph.costs,...r.graph.locks]));
+  const constraints = srUnique([...nodes.flatMap(r => [...r.graph.conditions,...r.graph.costs,...r.graph.locks]),...(row.semantic?.conditions||[]),...(row.semantic?.costs||[]),...(row.semantic?.locks||[])]);
   const lines = [
     names.length ? (italian ? 'Carte selezionate: ' : 'Selected cards: ') + names.join(', ') : '',
     constraints.length ? (italian ? 'Condizioni / costi / vincoli: ' : 'Conditions / costs / locks: ') + constraints.map(s=>s.replaceAll('-',' ')).join(', ') : '',
+    row.marketStatus==='cannot-afford' ? (italian ? 'Non acquistabile ora' : 'Unaffordable now')+(srFinite(row.price)&&row.currency?` (${row.price} ${row.currency})`:'')+'.' : '',
+    row.marketStatus==='cannot-afford'&&row.lockAvailable ? (italian ? (row.locked?'Già conservata per il prossimo negozio.':'Usa il lucchetto nativo per conservarla al prossimo negozio.') : (row.locked?'Already retained for the next shop.':'Use the native lock to retain it for the next shop.')) : '',
     row.warnings.includes('unverified-other-effect') ? (italian ? 'Altri effetti non verificati.' : 'Other effects unverified.') : '',
+    String(row.assessment).startsWith('partial-') ? (italian ? 'Solo parte dell’effetto valutata.' : 'Only part of this effect assessed.') : '',
+    row.assessment==='not-assessed' ? (italian ? 'Compatibilità non valutata; non equivale a inutile.' : 'Strategic fit not assessed; not equivalent to useless.') : '',
+    row.assessment==='future-owned-only' ? (italian ? 'Risorse possedute ma non selezionate.' : 'Owned future resources, not selected.') : '',
+    row.warnings.includes('defense-only-no-selected-payoff') ? (italian ? 'Solo DEF: non sostiene il piano offensivo del mazzo.' : 'DEF only: does not advance this deck’s offensive plan.') : '',
     row.warnings.includes('missing-static-resource') ? (italian ? 'Risorse richieste mancanti.' : 'Required resources missing.') : '',
     italian ? 'Compatibilità statica, non una combo verificata.' : 'Static fit, not a verified combo.',
   ];
@@ -1979,7 +3619,7 @@ function shopRelicSummary(row, italian) {
 
 function decorateShopRelics(root, run, context, {showBadges=true, language='en'}={}) {
   if (!root || !context || !Array.isArray(run?.shop)) return [];
-  root.querySelectorAll('[data-dc-relic-advice]').forEach(node => node.remove());
+  root.querySelectorAll('[data-dc-relic-advice],[data-dc-shop-relic-help]').forEach(node => node.remove());
   const rows = [], italian = language === 'it';
   const seen = new Set();
   for (const art of root.querySelectorAll('.product-art[data-shop-item]')) {
@@ -1990,23 +3630,46 @@ function decorateShopRelics(root, run, context, {showBadges=true, language='en'}
     if (!item || item.kind !== 'artifact' || !tile) continue;
     seen.add(index);
     const advice = shopRelicAdvice(item.id,context);
-    const marketStatus = shopRelicMarket(item,tile,art);
-    const row = {...advice,shopIndex:index,marketStatus,price:srFinite(item.price)?item.price:null,
-      currency:art.querySelector('.price-lp')?'LP':art.querySelector('.price-coin,img[alt="gold"],.price-badge img[src$="coins.png"]')?'gold':null,
-      recommendation:marketStatus==='available'?advice.recommendation:'none'};
+    const currency=art.querySelector('.price-lp')?'LP':art.querySelector('.price-coin,img[alt="gold"],.price-badge img[src$="coins.png"]')?'gold':null;
+    const marketStatus = shopRelicMarket(item,tile,art,run,currency);
+    const lock=art.querySelector('.relic-lock');
+    const row = {...advice,shopIndex:index,marketStatus,price:srFinite(item.price)?item.price:null,currency,lockAvailable:Boolean(lock&&!lock.hasAttribute('disabled')),locked:tile.classList.contains('relic-locked'),
+      strategicRecommendation:advice.recommendation,recommendation:['available','cannot-afford'].includes(marketStatus)?advice.recommendation:'none'};
     rows.push(row);
     if (!showBadges || row.recommendation==='none') continue;
-    // Keep out of the art: native lock, banish, price and purchase controls
-    // are already present on it. Re-decoration is idempotent.
-    const host = tile.ownerDocument.createElement('span');
+    // Keep an icon in the existing lower-left slot. In unusually tight
+    // cells, preserve native lock/banish/purchase hit targets and leave it passive.
+    const doc=tile.ownerDocument, bounds=art.getBoundingClientRect?.(), hit=24;
+    const inset=bounds?{left:bounds.left+2,right:bounds.left+2+hit,top:bounds.bottom-2-hit,bottom:bounds.bottom-2}:null;
+    const canExplain=Boolean(inset&&bounds.height>=hit+4&&bounds.width>=hit+4&&!art.closest('button,a,[role="button"],[role="checkbox"]')&&typeof doc.createElement('div').showPopover==='function'&&
+      [...art.querySelectorAll('button,a,[role="button"],[role="checkbox"],.price-badge')].every(control=>{
+       const r=control.getBoundingClientRect();
+       return r.right<=inset.left||r.left>=inset.right||r.bottom<=inset.top||r.top>=inset.bottom;
+      }));
+    const host=doc.createElement(canExplain?'button':'span');
     host.setAttribute('data-dc-relic-advice',row.recommendation);
-    host.className = 'dc-badge dc-relic-hint';
-    host.style.cssText = 'display:block;width:auto;min-width:0;white-space:normal;text-align:center;margin:2px 0;color:' +
-      (row.recommendation==='suggested'?'#7ee7d6':'#f4cf89') + ';line-height:1.2;font-size:10px';
-    host.textContent = shopRelicLabel(row,italian);
-    host.title = shopRelicSummary(row,italian);
-    host.setAttribute('aria-label',host.textContent+' — '+host.title);
-    tile.append(host);
+    host.className = 'dc-badge dc-relic-hint '+(row.recommendation==='suggested'?'dc-suggested':'dc-conditional');
+    host.textContent = row.recommendation==='suggested'?'✦':'◇';
+    host.title = shopRelicLabel(row,italian)+' — '+shopRelicSummary(row,italian);
+    if(canExplain){
+      const help=doc.createElement('div');
+      help.className='dc-shop-relic-help';
+      help.setAttribute('data-dc-shop-relic-help','');
+      help.setAttribute('popover','auto');
+      help.setAttribute('role','region');
+      help.setAttribute('aria-label',italian?'Motivo del consiglio':'Recommendation details');
+      help.textContent=host.title;
+      host.type='button';
+      host.classList.add('dc-shop-relic-help-toggle');
+      host.popoverTargetElement=help;
+      host.setAttribute('aria-label',`${row.name} · ${shopRelicLabel(row,italian)} · ${italian?'Mostra il motivo':'Show the reason'}`);
+      host.addEventListener('click',event=>event.stopPropagation());
+      tile.append(help);
+    }else{
+      host.setAttribute('aria-label',host.title);
+      host.setAttribute('role','img');
+    }
+    art.append(host);
   }
   return rows.sort((a,b)=>(b.recommendation==='suggested')-(a.recommendation==='suggested') ||
     (b.recommendation==='conditional')-(a.recommendation==='conditional') || b.points-a.points || a.shopIndex-b.shopIndex);
@@ -2014,15 +3677,19 @@ function decorateShopRelics(root, run, context, {showBadges=true, language='en'}
 
 function appendShopRelicAdvice(panel, rows, {language='en'}={}) {
   const relevant = srArray(rows).filter(row => row.recommendation !== 'none');
-  if (!panel || !relevant.length) return;
+  const unassessed=srArray(rows).filter(row=>row.recommendation==='none'&&['not-assessed','future-owned-only','missing-selected-resource','partial-unscored','changed-definition'].includes(row.assessment));
+  if (!panel || (!relevant.length&&!unassessed.length)) return;
   const italian = language === 'it', doc=panel.ownerDocument;
   const section=doc.createElement('section'), heading=doc.createElement('h3');
-  section.className='dc-relic-advice-list';heading.textContent=italian?'Relic utili in negozio':'Useful relics in shop'; section.append(heading);
+  section.className='dc-relic-advice-list';
+  heading.textContent=relevant.length?(italian?'Relic utili in negozio':'Useful relics in shop'):(italian?'Relic in negozio':'Relics in shop');
+  section.append(heading);
   for (const row of relevant) {
     const detail=doc.createElement('details'), summary=doc.createElement('summary'), body=doc.createElement('p');
     summary.textContent=shopRelicLabel(row,italian)+' · '+row.name; body.textContent=shopRelicSummary(row,italian);
     detail.append(summary,body); section.append(detail);
   }
+  if(unassessed.length){const d=doc.createElement('details'),head=doc.createElement('summary');head.textContent=(italian?'Relic non valutate o senza risorse selezionate':'Unassessed relics or missing selected resources')+' · '+unassessed.length;d.append(head);for(const row of unassessed){const p=doc.createElement('p');p.textContent=row.name+' — '+(row.assessment==='not-assessed'?(italian?'non valutata':'not assessed'):row.assessment==='partial-unscored'||row.assessment==='changed-definition'?(italian?'effetto da verificare':'effect requires review'):row.assessment==='future-owned-only'?(italian?'risorse possedute, non selezionate':'owned only, not selected'):(italian?'risorse selezionate insufficienti':'selected resources missing'));d.append(p);}section.append(d);}
   panel.append(section);
 }
 
@@ -2201,7 +3868,7 @@ function forgeAdvice(context,getScore,view={status:'not-installed',verified:fals
 }
 
 /* Shared presentation: independent of bundled game implementation. */
-const LABELS={en:{codex:'Duelist Codex',favorite:'Your favorite',avoid:'Marked to avoid',recommended:'Codex suggestion',conditional:'Conditional candidate',recommendations:'Suggestions',catalog:'Possible cards, not opening odds',no:'No recommendation yet',hints:'Card advice',forge:'Forge: surplus to review',forgeNone:'No confirmed spare copies beyond your current deck and normal copy limit.',forgeNote:'Review the actual Forge rules and future engines; this never exchanges cards.',favorites:'Favorites',candidate:'Candidates',pack:'Pack candidates',deck:'Deck advice',deckHeader:'Codex · Deck support',scope:'Heuristic from your current deck, duelist and active relic definitions. No win-rate or combo claim.',export:'Export JSON',showExport:'Show / copy JSON',download:'Download JSON',copy:'Copy JSON',copied:'Copied',unavailable:'No active solo run.',available:'Available in collection',wanted:'Your mark',scores:'Evidence',count:'copies',owned:'Owned',inDeck:'In deck',marked:'Marked',cards:'cards',relic:'Relic',methods:'Material availability only; costs, locks and board are not validated.',filter:'Codex picks',sort:'Codex priority',why:'Why?',packTop:'Top pack candidates',empty:'No compatible card suggestion in this view.',synergy:'Deck-family and printed references',conditionalNote:'Conditional: review materials or summon restrictions.',reasons:{'deck-family':'Shares a set code with current deck','deck-reference':'Printed name/family reference to selected cards','signature':'Signature card of this loadout','signature-support':'Connected to signature cards','connected-role':'Linked search / extender / recovery / interaction role','relic-graph':'Audited conditional relic rule','relic-graph-conditional':'Only conditional relic support raises this score','fusion-extra-missing':'No Fusion Monster selected in Extra Deck','relic-stat':'Matches stat effect predicate','relic-filter':'Matches relic filter (conditional)','relic-method':'Relic mentions summon method (conditional)','relic-named':'Named by relic (conditional)','relic-conditional':'Conditional stat modifier','relic-total':'Bounded relic contribution','relic-penalty':'May be penalized by owned relic','materials-proxy':'Nominal material check only','materials-missing':'Missing nominal material / spell in deck','materials-unverified':'Materials not verified','target-missing':'No named search target found in selected deck','pool-support':'Related cards physically present in collection','pool-conditional':'Only a collection-level pairing, not selected deck synergy','nominal-extra-role':'Printed self-Special with a nominal Extra Deck pairing','board-conditions':'Board premise and sequence not checked','summon-lock':'Printed summon restriction: verify the chosen line','owned-at-limit':'Already own normal copy limit','deck-at-limit':'Current deck at copy limit','player-avoid':'Marked to avoid','unavailable-stock':'Sold or locked in this stock','unaffordable':'Cannot currently afford this item'},roles:{search:'Search',extend:'Extend',recover:'Recovery',interact:'Interaction',tuner:'Tuner'}},it:{codex:'Duelist Codex',favorite:'Tuo preferito',avoid:'Contrassegnata da evitare',recommended:'Consiglio Codex',conditional:'Candidata condizionale',recommendations:'Suggerimenti',catalog:'Carte possibili, non probabilità di apertura',no:'Nessun consiglio per ora',hints:'Consigli carte',forge:'Forgia: eccedenze da valutare',forgeNone:'Nessuna copia in eccesso oltre al mazzo attuale e al limite normale.',forgeNote:'Controlla le regole effettive della Forgia e i motori futuri; non scambia nulla.',favorites:'Preferite',candidate:'Candidate',pack:'Candidate nelle buste',deck:'Consigli mazzo',deckHeader:'Codex · Supporto mazzo',scope:'Ipotesi sul mazzo attuale, duellante e definizioni delle reliquie attive. Nessuna percentuale o combo garantita.',export:'Esporta JSON',showExport:'Mostra / copia JSON',download:'Scarica JSON',copy:'Copia JSON',copied:'Copiato',unavailable:'Nessuna run singola attiva.',available:'Disponibile in collezione',wanted:'Il tuo segnalino',scores:'Evidenze',count:'copie',owned:'Possedute',inDeck:'Nel mazzo',marked:'Preferite',cards:'carte',relic:'Reliquia',methods:'Solo disponibilità nominale dei materiali; costi, lock e terreno non verificati.',filter:'Consigli Codex',sort:'Priorità Codex',why:'Perché?',packTop:'Migliori candidate delle buste',empty:'Nessun consiglio compatibile in questa vista.',synergy:'Famiglie e riferimenti nel testo',conditionalNote:'Condizionale: verifica materiali e restrizioni di evocazione.',reasons:{'deck-family':'Set code condiviso con il mazzo attuale','deck-reference':'Riferimento testuale a carte/famiglie nel mazzo','signature':'Carta firma del loadout','signature-support':'Connessa alle carte firma','connected-role':'Ruolo ricerca / estensione / recupero / interazione connesso','relic-graph':'Regola reliquia condizionale verificata','relic-graph-conditional':'Il supporto della reliquia resta condizionale','fusion-extra-missing':'Nessun mostro Fusione selezionato nell’Extra','relic-stat':'Corrisponde alla condizione del modificatore','relic-filter':'Corrisponde al filtro della reliquia (condizionale)','relic-method':'La reliquia cita il metodo di evocazione (condizionale)','relic-named':'Citata dalla reliquia (condizionale)','relic-conditional':'Modificatore statistiche condizionale','relic-total':'Contributo reliquie limitato','relic-penalty':'Possibile penalità da reliquia posseduta','materials-proxy':'Controllo nominale dei materiali','materials-missing':'Mancano materiali / magia nominali nel mazzo','materials-unverified':'Materiali non verificati','target-missing':'Nessun bersaglio nominale della ricerca nel mazzo','pool-support':'Carte connesse fisicamente presenti in collezione','pool-conditional':'Coppia in collezione, non nel mazzo selezionato','nominal-extra-role':'Autoevocazione da testo con coppia Extra nominale','board-conditions':'Condizione del terreno e sequenza non verificate','summon-lock':'Restrizione di evocazione stampata: verifica la linea','owned-at-limit':'Possiedi già il limite normale di copie','deck-at-limit':'Mazzo al limite di copie','player-avoid':'Contrassegnata da evitare','unavailable-stock':'Esaurita o bloccata in questo stock','unaffordable':'Non puoi permetterti questo articolo ora'},roles:{search:'Ricerca',extend:'Estensione',recover:'Recupero',interact:'Interazione',tuner:'Tuner'}}};
+const LABELS={en:{codex:'Duelist Codex',favorite:'Your favorite',avoid:'Marked to avoid',recommended:'Codex suggestion',conditional:'Conditional candidate',recommendations:'Suggestions',catalog:'Possible cards, not opening odds',no:'No recommendation yet',hints:'Card advice',forge:'Forge: surplus to review',forgeNone:'No confirmed spare copies beyond your current deck and normal copy limit.',forgeNote:'Review the actual Forge rules and future engines; this never exchanges cards.',favorites:'Favorites',candidate:'Candidates',pack:'Pack candidates',deck:'Deck advice',deckHeader:'Codex · Deck support',scope:'Heuristic from your current deck, duelist and active relic definitions. No win-rate or combo claim.',export:'Export JSON',showExport:'Show / copy JSON',download:'Download JSON',copy:'Copy JSON',copied:'Copied',unavailable:'No active solo run.',available:'Available in collection',wanted:'Your mark',scores:'Evidence',count:'copies',owned:'Owned',inDeck:'In deck',marked:'Marked',cards:'cards',relic:'Relic',methods:'Material availability only; costs, locks and board are not validated.',filter:'Codex picks',sort:'Codex priority',why:'Why?',packTop:'Top pack candidates',empty:'No compatible card suggestion in this view.',synergy:'Deck-family and printed references',conditionalNote:'Conditional: review materials or summon restrictions.',reasons:{'deck-family':'Shares a set code with current deck','deck-reference':'Printed name/family reference to selected cards','signature':'Signature card of this loadout','signature-support':'Connected to signature cards','connected-role':'Linked search / extender / recovery / interaction role','relic-graph':'Audited conditional relic rule','relic-graph-conditional':'Only conditional relic support raises this score','fusion-extra-missing':'No Fusion Monster selected in Extra Deck','relic-stat':'Matches stat effect predicate','relic-filter':'Matches relic filter (conditional)','relic-method':'Relic mentions summon method (conditional)','relic-named':'Named by relic (conditional)','relic-conditional':'Conditional stat modifier','relic-total':'Bounded relic contribution','relic-penalty':'May be penalized by owned relic','extra-access':'Extra Deck materials available (nominal)','extra-future':'Potential owned Extra Deck materials','extra-bridge':'Unlocks an owned Extra Deck payoff','materials-proxy':'Nominal material check only','materials-missing':'Missing nominal material / spell in deck','materials-unverified':'Materials not verified','target-missing':'No named search target found in selected deck','pool-support':'Related cards physically present in collection','pool-conditional':'Only a collection-level pairing, not selected deck synergy','nominal-extra-role':'Printed self-Special with a nominal Extra Deck pairing','board-conditions':'Board premise and sequence not checked','summon-lock':'Printed summon restriction: verify the chosen line','owned-at-limit':'Already own normal copy limit','deck-at-limit':'Current deck at copy limit','player-avoid':'Marked to avoid','unavailable-stock':'Sold or locked in this stock','unaffordable':'Cannot currently afford this item'},roles:{search:'Search',extend:'Extend',recover:'Recovery',interact:'Interaction',tuner:'Tuner'}},it:{codex:'Duelist Codex',favorite:'Tuo preferito',avoid:'Contrassegnata da evitare',recommended:'Consiglio Codex',conditional:'Candidata condizionale',recommendations:'Suggerimenti',catalog:'Carte possibili, non probabilità di apertura',no:'Nessun consiglio per ora',hints:'Consigli carte',forge:'Forgia: eccedenze da valutare',forgeNone:'Nessuna copia in eccesso oltre al mazzo attuale e al limite normale.',forgeNote:'Controlla le regole effettive della Forgia e i motori futuri; non scambia nulla.',favorites:'Preferite',candidate:'Candidate',pack:'Candidate nelle buste',deck:'Consigli mazzo',deckHeader:'Codex · Supporto mazzo',scope:'Ipotesi sul mazzo attuale, duellante e definizioni delle reliquie attive. Nessuna percentuale o combo garantita.',export:'Esporta JSON',showExport:'Mostra / copia JSON',download:'Scarica JSON',copy:'Copia JSON',copied:'Copiato',unavailable:'Nessuna run singola attiva.',available:'Disponibile in collezione',wanted:'Il tuo segnalino',scores:'Evidenze',count:'copie',owned:'Possedute',inDeck:'Nel mazzo',marked:'Preferite',cards:'carte',relic:'Reliquia',methods:'Solo disponibilità nominale dei materiali; costi, lock e terreno non verificati.',filter:'Consigli Codex',sort:'Priorità Codex',why:'Perché?',packTop:'Migliori candidate delle buste',empty:'Nessun consiglio compatibile in questa vista.',synergy:'Famiglie e riferimenti nel testo',conditionalNote:'Condizionale: verifica materiali e restrizioni di evocazione.',reasons:{'deck-family':'Set code condiviso con il mazzo attuale','deck-reference':'Riferimento testuale a carte/famiglie nel mazzo','signature':'Carta firma del loadout','signature-support':'Connessa alle carte firma','connected-role':'Ruolo ricerca / estensione / recupero / interazione connesso','relic-graph':'Regola reliquia condizionale verificata','relic-graph-conditional':'Il supporto della reliquia resta condizionale','fusion-extra-missing':'Nessun mostro Fusione selezionato nell’Extra','relic-stat':'Corrisponde alla condizione del modificatore','relic-filter':'Corrisponde al filtro della reliquia (condizionale)','relic-method':'La reliquia cita il metodo di evocazione (condizionale)','relic-named':'Citata dalla reliquia (condizionale)','relic-conditional':'Modificatore statistiche condizionale','relic-total':'Contributo reliquie limitato','relic-penalty':'Possibile penalità da reliquia posseduta','extra-access':'Materiali Extra disponibili (nominali)','extra-future':'Possibili materiali Extra in collezione','extra-bridge':'Sblocca una carta Extra in collezione','materials-proxy':'Controllo nominale dei materiali','materials-missing':'Mancano materiali / magia nominali nel mazzo','materials-unverified':'Materiali non verificati','target-missing':'Nessun bersaglio nominale della ricerca nel mazzo','pool-support':'Carte connesse fisicamente presenti in collezione','pool-conditional':'Coppia in collezione, non nel mazzo selezionato','nominal-extra-role':'Autoevocazione da testo con coppia Extra nominale','board-conditions':'Condizione del terreno e sequenza non verificate','summon-lock':'Restrizione di evocazione stampata: verifica la linea','owned-at-limit':'Possiedi già il limite normale di copie','deck-at-limit':'Mazzo al limite di copie','player-avoid':'Contrassegnata da evitare','unavailable-stock':'Esaurita o bloccata in questo stock','unaffordable':'Non puoi permetterti questo articolo ora'},roles:{search:'Ricerca',extend:'Estensione',recover:'Recupero',interact:'Interazione',tuner:'Tuner'}}};
 function locale(){return (document.documentElement?.lang||navigator.language||'en').toLowerCase().startsWith('it')?'it':'en';}
 function words(){return LABELS[locale()];}
 function el(tag,cls='',text=''){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=='')e.textContent=String(text);return e;}
@@ -2213,21 +3880,30 @@ function badges(result,opts={}){
   if(opts.recommendation!==false&&result.recommendation!=='none'&&result.mark!==-1){const recommended=result.recommendation==='suggested';const s=el('span',recommended?'dc-badge dc-suggested':'dc-badge dc-conditional',recommended?'✦':'◇');s.title=recommended?l.recommended:l.conditional;s.setAttribute('aria-label',s.title);box.append(s);}
   return box;
 }
-const BALANCE_LABELS={en:{'engine-reachable-payoff':'Reachable payoff through existing Deck access','engine-cost-access':'Access with a compatible hand cost','engine-gy-payoff':'GY trigger opens a real payoff','engine-gy-search':'GY trigger searches a compatible resource','engine-banish-extender':'Extends by banishing a compatible GY resource','engine-payoff-interaction':'Interaction with a compatible tribute cost','engine-material-followup':'Summons a compatible piece after using this as Synchro material','engine-battle-recruiter':'Battle recruiter with a compatible target','engine-conflict-gy':'Conflicts with the selected GY engine','engine-missing-response-cost':'Missing compatible response target or cost','engine-missing-recruit-target':'No selected recruitment target; only a fallback body','engine-missing-recovery-target':'No selected recovery target','engine-thin-recovery':'Only one compatible recovery target','engine-situational-response':'Only responds to a specific opposing card','optional-target-missing':'Optional bonus target absent; primary effect remains available','resource-deck-summon':'Summons a compatible monster from the Deck','resource-typed-search':'Searches compatible monsters','resource-typed-recovery':'Revives compatible monsters, subject to printed conditions','resource-material-trigger':'Extends after a compatible material goes to the GY','resource-self-recovery':'Recovers itself with a compatible monster on the field','resource-hand-extension':'Extends from hand on Normal Summon','resource-typed-response':'Interaction with a compatible tribute cost','resource-tuner-extension':'Extends alongside a compatible Tuner','resource-gy-setup':'Sends compatible material to the GY','combo-piece-missing':'Missing a named summoning requirement','lv-pair-missing':'No selected LV progression pair','balance-body':'Helps fill the normal-playable body gap','balance-interaction':'Adds a broadly useful response','balance-draw':'Adds generic draw power','balance-recovery':'Adds generic recovery','balance-direct-access':'Direct tutor, without consuming Normal Summon','balance-search':'Adds a tutor with an available target','balance-engine-access':'Adds nominal engine access','balance-dependent':'Dependent card while standalone bodies are scarce','balance-equip-saturation':'Already many equip cards','balance-high-saturation':'Already many high-level or restricted monsters'},it:{'engine-reachable-payoff':'Payoff raggiungibile dagli accessi già selezionati','engine-cost-access':'Accesso con costo compatibile dalla mano','engine-gy-payoff':'Il trigger al Cimitero apre un payoff reale','engine-gy-search':'Il trigger al Cimitero ricerca una risorsa compatibile','engine-banish-extender':'Estensione bandendo una risorsa compatibile dal Cimitero','engine-payoff-interaction':'Interazione con tributo compatibile','engine-material-followup':'Evoca un pezzo compatibile dopo la Synchro','engine-battle-recruiter':'Recluta in battaglia un bersaglio compatibile','engine-conflict-gy':'Contrasta il motore Cimitero selezionato','engine-missing-response-cost':'Manca il bersaglio o il costo della risposta','engine-missing-recruit-target':'Nessun bersaglio di reclutamento; solo un corpo di ripiego','engine-missing-recovery-target':'Nessun bersaglio di recupero selezionato','engine-thin-recovery':'Un solo bersaglio compatibile di recupero','engine-situational-response':'Risponde solo a una carta specifica avversaria','optional-target-missing':'Bonus opzionale assente; l’effetto primario rimane disponibile','resource-deck-summon':'Evoca dal Deck un mostro compatibile','resource-typed-search':'Cerca mostri compatibili','resource-typed-recovery':'Rianima mostri compatibili, rispettando le condizioni','resource-material-trigger':'Si estende quando un materiale compatibile va al Cimitero','resource-self-recovery':'Si recupera con un mostro compatibile sul terreno','resource-hand-extension':'Estende dalla mano con la Normal Summon','resource-typed-response':'Interazione con tributo compatibile','resource-tuner-extension':'Si estende accanto a un Tuner compatibile','resource-gy-setup':'Invia materiali compatibili al Cimitero','combo-piece-missing':'Manca un requisito nominale di evocazione','lv-pair-missing':'Nessuna coppia di progressione LV selezionata','balance-body':'Colma la carenza di mostri giocabili','balance-interaction':'Aggiunge una risposta versatile','balance-draw':'Aggiunge pescata generica','balance-recovery':'Aggiunge recupero generico','balance-direct-access':'Ricerca diretta, senza usare la Normal Summon','balance-search':'Ricerca con bersaglio disponibile','balance-engine-access':'Aggiunge accesso nominale al motore','balance-dependent':'Carta dipendente mentre mancano mostri giocabili','balance-equip-saturation':'Già molte carte Equipaggiamento','balance-high-saturation':'Già molti mostri di alto livello o vincolati'}};
+const BALANCE_LABELS={en:{'engine-typed-discard-cycle':'Discard reason and selected compatible trigger (conditional)','engine-tuner-exchange':'Controlled Tuner exchange for a matching different-Level Deck target','engine-normal-hand-extension':'Normal Summon can place a matching hand monster','engine-family-discard-extension':'Conditional family extension from discard','engine-family-battle-exchange':'Battle Phase family exchange with a matching selected target','engine-mill-setup':'Random mill can prepare selected GY resources','engine-position-setup':'Opponent board position change, conditional GY setup','synchro-token-payoff':'GY trigger produces compatible Synchro Tokens','synchro-revival-material':'Recoverable material for a selected Tuner','engine-spell-counter-access':'Exact named monster reachable through Spell Counters; conditions apply','engine-reachable-payoff':'Reachable payoff through existing Deck access','engine-cost-access':'Access with a compatible hand cost','engine-gy-payoff':'GY trigger opens a real payoff','engine-gy-search':'GY trigger searches a compatible resource','engine-banish-extender':'Extends by banishing a compatible GY resource','engine-payoff-interaction':'Interaction with a compatible tribute cost','engine-material-followup':'Summons a compatible piece after using this as Synchro material','engine-battle-recruiter':'Battle recruiter with a compatible target','engine-conflict-gy':'Conflicts with the selected GY engine','engine-missing-response-cost':'Missing compatible response target or cost','engine-missing-recruit-target':'No selected recruitment target; only a fallback body','engine-missing-recovery-target':'No selected recovery target','engine-thin-recovery':'Only one compatible recovery target','engine-situational-response':'Only responds to a specific opposing card','optional-target-missing':'Optional bonus target absent; primary effect remains available','resource-deck-summon':'Summons a compatible monster from the Deck','resource-typed-search':'Searches compatible monsters','resource-typed-recovery':'Revives compatible monsters, subject to printed conditions','resource-material-trigger':'Extends after a compatible material goes to the GY','resource-self-recovery':'Recovers itself with a compatible monster on the field','resource-hand-extension':'Extends from hand on Normal Summon','resource-typed-response':'Interaction with a compatible tribute cost','resource-tuner-extension':'Extends alongside a compatible Tuner','resource-gy-setup':'Sends compatible material to the GY','combo-piece-missing':'Missing a named summoning requirement','lv-pair-missing':'No selected LV progression pair','balance-body':'Helps fill the independent opening body gap','balance-interaction':'Adds a broadly useful response','balance-draw':'Adds generic draw power','balance-recovery':'Adds generic recovery','balance-direct-access':'Direct tutor, without consuming Normal Summon','balance-search':'Adds a tutor with an available target','balance-engine-access':'Adds nominal engine access','balance-dependent':'Dependent card while standalone bodies are scarce','balance-equip-saturation':'Already many equip cards','balance-high-saturation':'Already many high-level or restricted monsters'},it:{'engine-typed-discard-cycle':'Causa dello scarto e trigger selezionato compatibile (condizionale)','engine-tuner-exchange':'Tributo di un Tuner per un bersaglio compatibile di Livello diverso dal Deck','engine-normal-hand-extension':'La Normal può evocare un mostro compatibile dalla mano','engine-family-discard-extension':'Estensione di famiglia condizionale dallo scarto','engine-family-battle-exchange':'Scambio in Battle Phase con bersaglio di famiglia compatibile','engine-mill-setup':'Il mill casuale può preparare risorse selezionate nel Cimitero','engine-position-setup':'Cambio posizione del campo avversario e setup condizionale del Cimitero','synchro-token-payoff':'Trigger dal Cimitero genera Token Synchro compatibili','synchro-revival-material':'Materiale rianimabile dal Tuner selezionato','engine-spell-counter-access':'Bersaglio esatto accessibile tramite Segnalini Magia; condizioni da verificare','engine-reachable-payoff':'Payoff raggiungibile dagli accessi già selezionati','engine-cost-access':'Accesso con costo compatibile dalla mano','engine-gy-payoff':'Il trigger al Cimitero apre un payoff reale','engine-gy-search':'Il trigger al Cimitero ricerca una risorsa compatibile','engine-banish-extender':'Estensione bandendo una risorsa compatibile dal Cimitero','engine-payoff-interaction':'Interazione con tributo compatibile','engine-material-followup':'Evoca un pezzo compatibile dopo la Synchro','engine-battle-recruiter':'Recluta in battaglia un bersaglio compatibile','engine-conflict-gy':'Contrasta il motore Cimitero selezionato','engine-missing-response-cost':'Manca il bersaglio o il costo della risposta','engine-missing-recruit-target':'Nessun bersaglio di reclutamento; solo un corpo di ripiego','engine-missing-recovery-target':'Nessun bersaglio di recupero selezionato','engine-thin-recovery':'Un solo bersaglio compatibile di recupero','engine-situational-response':'Risponde solo a una carta specifica avversaria','optional-target-missing':'Bonus opzionale assente; l’effetto primario rimane disponibile','resource-deck-summon':'Evoca dal Deck un mostro compatibile','resource-typed-search':'Cerca mostri compatibili','resource-typed-recovery':'Rianima mostri compatibili, rispettando le condizioni','resource-material-trigger':'Si estende quando un materiale compatibile va al Cimitero','resource-self-recovery':'Si recupera con un mostro compatibile sul terreno','resource-hand-extension':'Estende dalla mano con la Normal Summon','resource-typed-response':'Interazione con tributo compatibile','resource-tuner-extension':'Si estende accanto a un Tuner compatibile','resource-gy-setup':'Invia materiali compatibili al Cimitero','combo-piece-missing':'Manca un requisito nominale di evocazione','lv-pair-missing':'Nessuna coppia di progressione LV selezionata','balance-body':'Colma la carenza di mostri giocabili','balance-interaction':'Aggiunge una risposta versatile','balance-draw':'Aggiunge pescata generica','balance-recovery':'Aggiunge recupero generico','balance-direct-access':'Ricerca diretta, senza usare la Normal Summon','balance-search':'Ricerca con bersaglio disponibile','balance-engine-access':'Aggiunge accesso nominale al motore','balance-dependent':'Carta dipendente mentre mancano mostri giocabili','balance-equip-saturation':'Già molte carte Equipaggiamento','balance-high-saturation':'Già molti mostri di alto livello o vincolati'}};
 const XYZ_LABELS={en:{'xyz-rankup-route':'Compatible selected Rank-Up route','xyz-recovery':'Recovers a selected Xyz monster','xyz-level-copy-starter':'Normal Summon plus compatible hand material','xyz-family-extender':'Extends with the selected Xyz family','xyz-level-adjustment':'Adjusts levels for available ranks','xyz-family-search':'Searches the selected engine','xyz-open-field-extender':'Conditional self-Special on an open field','xyz-field-spell-extender':'Self-Special with a Field Spell','xyz-interaction':'Interaction using Xyz materials','xyz-restart':'Recruits selected engine after destruction','xyz-fallback-body':'Generic body, not a connected Xyz engine piece','xyz-missing-rankup-route':'No compatible selected Rank-Up pair','xyz-rankup-materials-unverified':'Base material route unverified','xyz-missing-recovery-route':'No verified nominal Xyz recovery route','structure-missing-target':'Missing selected target family','structure-missing-controller':'Missing required controlled monster type','structure-situational-trigger':'Situational trigger, not generic response'},it:{'xyz-rankup-route':'Percorso Rank-Up compatibile nel mazzo','xyz-recovery':'Recupera un mostro Xyz selezionato','xyz-level-copy-starter':'Normal Summon e materiale compatibile dalla mano','xyz-family-extender':'Estensione con la famiglia Xyz','xyz-level-adjustment':'Allinea i livelli per i ranghi disponibili','xyz-family-search':'Cerca il motore selezionato','xyz-open-field-extender':'Autoevocazione condizionale a campo libero','xyz-field-spell-extender':'Autoevocazione con Terreno','xyz-interaction':'Interazione usando materiale Xyz','xyz-restart':'Recluta il motore dopo distruzione','xyz-fallback-body':'Corpo generico, non pezzo del motore Xyz','xyz-missing-rankup-route':'Manca una coppia Rank-Up compatibile','xyz-rankup-materials-unverified':'Materiali del mostro base da verificare','xyz-missing-recovery-route':'Recupero Xyz nominale non verificato','structure-missing-target':'Manca una famiglia bersaglio nel mazzo','structure-missing-controller':'Manca il tipo di mostro richiesto','structure-situational-trigger':'Trigger situazionale, non risposta generica'}};
 for(const lang of ['en','it'])Object.assign(LABELS[lang].reasons,XYZ_LABELS[lang]);
-const PLAN_LABELS={en:{'xyz-route-density':'Access to a two-card Xyz route','xyz-family-grave-recovery':'Archetype recovery','limited-pool':'Limited collection · fallback','engine-payoff':'Engine payoff','access':'Access / starters','engine':'Connected engine cards','fallback':'Fallback bodies (only if needed)','material':'Extenders / materials','payoff':'Accessible Extra Deck (nominal)','response':'Interaction','recovery':'Draw / recovery','copy-response-diversity':'Prefer a different response before another copy','copy-response-scarce':'Few other responses in collection','copy-access':'Core access, multiple copies help','copy-extender':'Complementary extender','copy-support':'Support quantity','copy-body':'Body coverage','copy-payoff':'Extra Deck payoff','copy-flex':'Flexible one-copy option','copy-target-reached':'Suggested copy target reached','synchro-gy-setup':'Printed GY setup for selected extenders','synchro-access':'Tuner with a printed extension or revival','synchro-material-extender':'Self-Special with a Tuner','synchro-revival-extender':'Extends a GY revival','synchro-normal-extender':'Extends a Normal Summon','synchro-family-extender':'Extends a supported family','synchro-revival-material':'Eligible recovery material','synchro-tuner-surplus':'Many Tuners; prioritize non-Tuners'},it:{'xyz-route-density':'Accesso a una linea Xyz a due carte','xyz-family-grave-recovery':'Recupero dell’archetipo','limited-pool':'Collezione limitata · ripiego','engine-payoff':'Payoff del motore','access':'Accesso / starter','engine':'Carte del motore collegate','fallback':'Corpi alternativi (solo se servono)','material':'Extender / materiali','payoff':'Extra Deck accessibile (nominale)','response':'Risposte','recovery':'Pescata / recupero','copy-response-diversity':'Prima una risposta diversa, poi un’altra copia','copy-response-scarce':'Poche risposte alternative in collezione','copy-access':'Accesso centrale, più copie aiutano','copy-extender':'Extender complementare','copy-support':'Quantità di supporto','copy-body':'Copertura dei corpi','copy-payoff':'Mostro Extra','copy-flex':'Opzione flessibile in singola copia','copy-target-reached':'Obiettivo copie consigliate raggiunto','synchro-gy-setup':'Prepara il Cimitero per gli extender scelti','synchro-access':'Tuner con estensione o recupero stampato','synchro-material-extender':'Si autoevoca con un Tuner','synchro-revival-extender':'Estende un recupero dal Cimitero','synchro-normal-extender':'Estende una Evocazione Normale','synchro-family-extender':'Estende una famiglia supportata','synchro-revival-material':'Materiale recuperabile','synchro-tuner-surplus':'Molti Tuner: privilegia i non-Tuner'}};
+const PLAN_LABELS={en:{'engine-typed-gy-cycle':'Typed Deck-to-GY resource cycle','synchro-token-payoff':'Conditional GY Token material engine','synchro-revival-material':'Compatible material via selected Tuner recovery','fusion-payoff-unavailable':'No owned compatible Fusion payoff','copy-fusion-access':'More reliable access to viable Fusion Summons','fusion-access':'Fusion spell with nominal compatible materials','xyz-route-density':'Access to a two-card Xyz route','xyz-family-grave-recovery':'Archetype recovery','limited-pool':'Limited collection · fallback','engine-payoff':'Engine payoff','access':'Access / starters','engine':'Connected engine cards','fallback':'Fallback bodies (only if needed)','material':'Extenders / materials','payoff':'Accessible Extra Deck (nominal)','response':'Interaction','recovery':'Draw / recovery','copy-response-diversity':'Prefer a different response before another copy','copy-response-scarce':'Few other responses in collection','copy-access':'Core access, multiple copies help','copy-extender':'Complementary extender','copy-support':'Support quantity','copy-body':'Body coverage','copy-payoff':'Extra Deck payoff','copy-flex':'Flexible one-copy option','copy-target-reached':'Suggested copy target reached','synchro-gy-setup':'Printed GY setup for selected extenders','synchro-access':'Tuner with a printed extension or revival','synchro-material-extender':'Self-Special with a Tuner','synchro-revival-extender':'Extends a GY revival','synchro-normal-extender':'Extends a Normal Summon','synchro-family-extender':'Extends a supported family','synchro-revival-material':'Eligible recovery material','synchro-tuner-surplus':'Many Tuners; prioritize non-Tuners'},it:{'engine-typed-gy-cycle':'Ciclo Deck-Cimitero con bersaglio verificato','synchro-token-payoff':'Motore materiali Token condizionale dal Cimitero','synchro-revival-material':'Materiale compatibile tramite recupero del Tuner selezionato','fusion-payoff-unavailable':'Nessuna Fusione compatibile posseduta','copy-fusion-access':'Accesso più affidabile alle Fusioni praticabili','fusion-access':'Magia Fusione con materiali nominalmente compatibili','xyz-route-density':'Accesso a una linea Xyz a due carte','xyz-family-grave-recovery':'Recupero dell’archetipo','limited-pool':'Collezione limitata · ripiego','engine-payoff':'Payoff del motore','access':'Accesso / starter','engine':'Carte del motore collegate','fallback':'Corpi alternativi (solo se servono)','material':'Extender / materiali','payoff':'Extra Deck accessibile (nominale)','response':'Risposte','recovery':'Pescata / recupero','copy-response-diversity':'Prima una risposta diversa, poi un’altra copia','copy-response-scarce':'Poche risposte alternative in collezione','copy-access':'Accesso centrale, più copie aiutano','copy-extender':'Extender complementare','copy-support':'Quantità di supporto','copy-body':'Copertura dei corpi','copy-payoff':'Mostro Extra','copy-flex':'Opzione flessibile in singola copia','copy-target-reached':'Obiettivo copie consigliate raggiunto','synchro-gy-setup':'Prepara il Cimitero per gli extender scelti','synchro-access':'Tuner con estensione o recupero stampato','synchro-material-extender':'Si autoevoca con un Tuner','synchro-revival-extender':'Estende un recupero dal Cimitero','synchro-normal-extender':'Estende una Evocazione Normale','synchro-family-extender':'Estende una famiglia supportata','synchro-revival-material':'Materiale recuperabile','synchro-tuner-surplus':'Molti Tuner: privilegia i non-Tuner'}};
 // Card detail: use catalog text and an already-rendered native card art source when available.
  // A fixed-position tooltip avoids clipping by the draft pane. No external fetch or game commands.
 let guideTooltip=null,guideAnchor=null,guidePinned=false,guideCloseTimer=null,guideSweep=null;
 function hideGuideTooltip(){if(guideCloseTimer){clearTimeout(guideCloseTimer);guideCloseTimer=null;}guideSweep?.disconnect();guideSweep=null;guideAnchor?.removeAttribute('aria-describedby');guideTooltip?.remove();guideTooltip=null;guideAnchor=null;guidePinned=false;}
+/* Use the actual mounted card art when available; otherwise the game's own local thumbnail.
+ * Never request third-party card images from this mod. Missing custom art simply disappears. */
+let compactPhotoSources=null;
+function compactCardPhoto(id,name=''){
+ id=Number(id);if(!Number.isSafeInteger(id)||id<=0)return null;
+ if(!compactPhotoSources){compactPhotoSources=new Map();for(const n of document.querySelectorAll('.cardbtn[data-preview],.product-art[data-preview]')){const src=n.querySelector('img')?.getAttribute('src');if(src)compactPhotoSources.set(Number(n.dataset.preview),src);}queueMicrotask(()=>{compactPhotoSources=null;});}
+ const source=compactPhotoSources.get(id);const img=el('img','dc-card-photo');img.alt='';img.loading='lazy';img.decoding='async';img.dataset.dcThumb=String(id);img.src=source&&!/^javascript:/i.test(source)?source:`assets/cards-thumb/${id}.jpg`;img.title=name;bindPhoto(img);return img;
+}
+function bindPhoto(img){if(img.dataset.dcPhotoBound==='1')return;img.dataset.dcPhotoBound='1';img.addEventListener('error',()=>{if(img.dataset.dcFullTried!=='1'){img.dataset.dcFullTried='1';img.src=`assets/cards/${img.dataset.dcThumb}.jpg`;}else img.hidden=true;});}
+function bindSerializedPhotos(root){for(const img of root?.querySelectorAll('img[data-dc-thumb]')||[]){delete img.dataset.dcPhotoBound;bindPhoto(img);if(img.complete&&!img.naturalWidth)img.dispatchEvent(new Event('error'));}}
+function helpDisclosure(title,children=[]){const d=el('details','dc-help-disclosure'),q=el('summary','dc-question','?'),body=el('div','dc-help-content');q.title=title;q.setAttribute('aria-label',title);body.append(...children);d.append(q,body);return d;}
 function showGuideTooltip(anchor,card,context){
  if(guideAnchor===anchor&&guideTooltip){clearTimeout(guideCloseTimer);return;}
  hideGuideTooltip();if(!card||!anchor.isConnected)return;
  const it=locale()==='it',tip=el('aside','dc-guide-tooltip');tip.id='dc-live-card-detail';tip.setAttribute('role','tooltip');
- const native=[...document.querySelectorAll('.cardbtn[data-preview][data-pick]')].find(n=>Number(n.dataset.preview)===Number(card.id));
- const source=native?.querySelector('img')?.getAttribute('src');
- if(source&&!/^javascript:/i.test(source)){const img=el('img','dc-tip-art');img.alt=card.name;img.src=source;tip.append(img);}
+ const photo=compactCardPhoto(card.id,card.name);if(photo){photo.className='dc-tip-art';tip.append(photo);}
  const info=el('div','dc-tip-info');info.append(el('strong','dc-tip-title',card.name));
  const flags=Number(card.data?.type)||0,meta=[];
  if(card.type&&typeof card.type==='string')meta.push(card.type);
@@ -2238,7 +3914,7 @@ function showGuideTooltip(anchor,card,context){
  info.append(el('p','dc-tip-effect',String(card.desc||'')));
  const row=context.getScore?context.getScore(card.id,'deck'):scoreCard(card.id,context,{location:'deck'});
  if(row?.copyAdvice)info.append(el('p','dc-small',(it?'Nel mazzo / consigliate: ':'In deck / recommended: ')+row.copyAdvice.selected+'/'+row.copyAdvice.target+' · '+(PLAN_LABELS[locale()][row.copyAdvice.reason]||'')));
- if(row){const evidence=row.evidence.find(e=>e.code.startsWith('synchro-'))||row.evidence.find(e=>e.code.startsWith('balance-'))||row.evidence[0];if(evidence)info.append(el('p','dc-tip-reason',describeEvidence(evidence,context)));}
+ if(row){for(const e of row.evidence.filter(x=>x.code!=='relic-total').slice(0,5))info.append(el('p','dc-tip-reason',describeEvidence(e,context)));for(const w of row.warnings.slice(0,4))info.append(el('p','dc-warning dc-small',describeEvidence(w,context)));}
  const close=el('button','dc-tip-close','×');close.type='button';close.setAttribute('aria-label',it?'Chiudi dettaglio':'Close detail');close.addEventListener('click',hideGuideTooltip);tip.append(info,close);document.body.append(tip);guideAnchor=anchor;guideTooltip=tip;anchor.setAttribute('aria-describedby',tip.id);
  const r=anchor.getBoundingClientRect?.();if(r&&typeof window!=='undefined'){
   const width=Math.min(440,Math.max(240,window.innerWidth-20));tip.style.width=width+'px';
@@ -2251,38 +3927,40 @@ function showGuideTooltip(anchor,card,context){
  tip.addEventListener('pointerleave',()=>{if(!guidePinned)hideGuideTooltip();});
 }
 function cardDetailName(item,context){
- const a=el('button','dc-guide-card-name',item.name);a.type='button';a.setAttribute('aria-label',item.name+' · '+(locale()==='it'?'dettaglio carta':'card details'));
+ const a=el('button','dc-guide-card-name');a.type='button';const photo=compactCardPhoto(item.cardId,item.name);if(photo)a.append(photo);a.append(el('span','dc-card-label',item.name),el('span','dc-question-inline','?'));a.setAttribute('aria-label',item.name+' · '+(locale()==='it'?'dettaglio carta':'card details'));
  const card=context.index.get(Number(item.cardId)),open=()=>showGuideTooltip(a,card,context),later=()=>{if(!guidePinned){clearTimeout(guideCloseTimer);guideCloseTimer=setTimeout(hideGuideTooltip,110);}};
  a.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')open();});a.addEventListener('pointerleave',later);a.addEventListener('focus',open);a.addEventListener('blur',later);
  a.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();if(guideAnchor===a&&guidePinned){hideGuideTooltip();return;}open();guidePinned=true;if(guideTooltip){guideTooltip.dataset.pinned='true';guideTooltip.setAttribute('role','dialog');guideTooltip.setAttribute('aria-label',card?.name||item.name);}});
  a.addEventListener('keydown',event=>{if(event.key==='Escape'){hideGuideTooltip();event.stopPropagation();}});
  return a;
 }
+let dcGuideSequence=0;
 function liveGuidePanel(context){
  const plan=context.getGuide?context.getGuide():liveBuildPlan(context,id=>context.getScore?context.getScore(id,'deck'):scoreCard(id,context,{location:'deck'}));if(!plan.next&&!plan.atMinimum&&!plan.groups.length&&!context.balance?.active)return null;
- const it=locale()==='it',labels=PLAN_LABELS[locale()],box=el('details','dc-live-guide');
+ const it=locale()==='it',labels=PLAN_LABELS[locale()],box=el('section','dc-live-guide');
  const next=plan.next;
- const summary=el('summary','dc-guide-summary');
- if(next){summary.append(el('span','dc-guide-kicker',it?'Prossima carta: ':'Next card: '),cardDetailName(next,context),el('span','dc-guide-stage-chip '+(next.conditional?'dc-conditional':'dc-suggested'),(next.conditional?'◇ ':'✦ ')+labels[next.stage]),el('span','dc-guide-count',next.selected+'/'+next.target+' '+(it?'copie consigliate':'recommended copies')));}
- else summary.append(el('span','dc-guide-kicker',plan.atMinimum?(it?'Main completo · rivedi il piano':'Main complete · review plan'):(it?'Non trovo altre carte compatibili · verifica la collezione':'No more compatible picks · review collection')));
- box.append(summary);
- if(next?.route){const r=next.route;box.append(el('p','dc-small',(it?'Coppia per ':'Pair for ')+r.boss+' · '+(r.from*100).toFixed(1)+'% → '+(r.to*100).toFixed(1)+'% '+(it?'prime 5 carte, stima nominale':'opening five, nominal estimate')));}
- box.append(el('p','dc-small',it?'Passa sul nome o toccalo per i dettagli. Consigli e quantità si aggiornano mentre componi il mazzo.':'Hover or tap a name for details. Picks and suggested copy targets update as you build.'));
+ const summary=el('div','dc-guide-summary'),toggle=el('button','dc-guide-toggle'),body=el('div','dc-guide-content');toggle.type='button';body.id='dc-guide-content-'+(++dcGuideSequence);toggle.setAttribute('aria-controls',body.id);summary.append(toggle);
+ if(next){toggle.append(el('span','dc-guide-kicker',next.stage==='temporary-slot'?(it?'Slot provvisorio: ':'Temporary slot: '):next.stage==='payoff'?(it?'Prossima Extra: ':'Next Extra: '):(it?'Prossima carta: ':'Next card: ')));summary.append(cardDetailName(next,context),el('span','dc-guide-stage-chip '+(next.conditional?'dc-conditional':'dc-suggested'),next.conditional?'◇':'✦'),el('span','dc-guide-count',next.selected+'/'+next.target));}
+ else toggle.append(el('span','dc-guide-kicker',plan.atMinimum?(it?'Minimo raggiunto · rivedi il piano':'Minimum reached · review plan'):(it?'Non trovo altre carte compatibili · verifica la collezione':'No more compatible picks · review collection')));
+ box.append(summary,body);
+ const setOpen=(open,notify=true)=>{body.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)box.setAttribute('open','');else box.removeAttribute('open');if(notify)box.dispatchEvent(new Event('toggle'));};box.dcSetOpen=setOpen;toggle.setAttribute('aria-label',toggle.textContent.trim()+(next?' '+next.name:'')+' · '+(it?'Apri o chiudi guida mazzo':'Toggle build guide'));toggle.addEventListener('click',()=>setOpen(body.hidden));setOpen(false,false);
+ const guideHelp=[];if(next?.route){const r=next.route;guideHelp.push(el('p','dc-small',(it?'Coppia per ':'Pair for ')+r.boss+' · '+(r.from*100).toFixed(1)+'% → '+(r.to*100).toFixed(1)+'% '+(it?'prime 5 carte, stima nominale':'opening five, nominal estimate')));}
  const grid=el('div','dc-guide-grid');
  for(const group of plan.groups){
    if(group.id==='fallback'&&plan.atMinimum)continue;
-   const section=el('div','dc-guide-stage');section.append(el('strong','',labels[group.id]));const list=el('ul','dc-balance-list');
-   for(const c of group.items){const item=el('li','dc-guide-item');item.append(el('span',c.conditional?'dc-conditional':'dc-suggested',c.conditional?'◇':'✦'),cardDetailName(c,context),el('span','dc-small',' '+c.selected+'/'+c.target+' '+(it?'copie':'copies')+' · '+(XYZ_LABELS[locale()][c.reason]||labels[c.reason]||BALANCE_LABELS[locale()][c.reason]||words().reasons[c.reason]||'')));list.append(item);}
+   const section=el('div','dc-guide-stage');section.append(el('strong','',(group.id==='goal'?'Expedition':group.id==='temporary-slot'?(it?'Slot provvisorio · bassa sinergia':'Temporary slot · low synergy'):labels[group.id])||(['extra-material','fusion-completion'].includes(group.id)?(it?'Materiali per l’Extra':'Extra Deck materials'):group.id)));const list=el('ul','dc-balance-list');
+   for(const c of group.items){const item=el('li','dc-guide-item');item.append(el('span',c.conditional?'dc-conditional':'dc-suggested',c.conditional?'◇':'✦'),cardDetailName(c,context),el('span','dc-small',c.selected+'/'+c.target));list.append(item);}
    section.append(list);grid.append(section);
  }
- if(plan.paths.length){const routes=el('div','dc-guide-stage');routes.append(el('strong','',it?'Linee materiali disponibili (nominali)':'Available material routes (nominal)'));const list=el('ul','dc-balance-list');for(const p of plan.paths.slice(0,3))list.append(el('li','',p.tuner+' + '+p.material+' → '+p.boss+' · '+p.selected+'/2 '+(it?'nel Main':'in Main')));routes.append(list);grid.append(routes);}
- box.append(grid);
- if(plan.xyzPaths?.length){const routes=el('div','dc-guide-stage');routes.append(el('strong','',it?'Percorsi Xyz (condizionali)':'Xyz paths (conditional)'));for(const p of plan.xyzPaths){routes.append(el('p','dc-small',p.materials.join(' + ')+' → '+p.boss+' · Rank '+p.rank));}box.append(routes);}
- if(plan.copyReview?.length){const review=el('div','dc-guide-stage');review.append(el('strong','',it?'Quantità da rivedere':'Review quantities'));for(const r of plan.copyReview){const item=el('div','dc-guide-item');item.append(cardDetailName(r,context),el('span','dc-small',r.selected+'/'+r.target+' · '+(labels[r.reason]||'')));review.append(item);}box.append(review);}
- if(plan.mode==='synchro'&&!plan.groups.some(g=>g.id==='payoff'))box.append(el('p','dc-small',it?'Completa materiali compatibili prima di scegliere le Synchro.':'Complete compatible materials before choosing Synchro monsters.'));
- box.append(el('p','dc-small',it?'Le quantità sono consigli, non limiti; le linee non sono combo simulate.':'Quantities are guidance, not limits; routes are not simulated combos.'));return box;
+ if(plan.paths.length){const routes=el('div','dc-guide-stage');routes.append(el('strong','',it?'Linee materiali disponibili (nominali)':'Available material routes (nominal)'));const list=el('ul','dc-balance-list');for(const p of plan.paths.slice(0,3))list.append(el('li','',p.tuner+' + '+p.material+' → '+p.boss+' · '+p.selected+'/2 '+(it?'nel Main':'in Main')));routes.append(list);guideHelp.push(routes);}
+ body.append(grid);
+ if(plan.xyzPaths?.length){const routes=el('div','dc-guide-stage');routes.append(el('strong','',it?'Percorsi Xyz (condizionali)':'Xyz paths (conditional)'));for(const p of plan.xyzPaths){routes.append(el('p','dc-small',p.materials.join(' + ')+' → '+p.boss+' · Rank '+p.rank));}guideHelp.push(routes);}
+ if(plan.copyReview?.length){const review=el('div','dc-guide-stage');review.append(el('strong','',it?'Quantità da rivedere':'Review quantities'));for(const r of plan.copyReview){const item=el('div','dc-guide-item');item.append(cardDetailName(r,context),el('span','dc-small',r.selected+'/'+r.target));review.append(item);}body.append(review);}
+ if(plan.mainStatus==='temporary')body.append(el('p','dc-warning',it?'La collezione non offre una scelta coerente: slot provvisorio da sostituire dopo i prossimi acquisti.':'No coherent remaining choice: temporary slot to replace after the next purchases.'));
+ if(plan.extraStatus==='no-verified-materials')body.append(el('p','dc-small',plan.extraDiagnostics?.some(d=>d.material==='materials-unverified')?(it?'Extra: alcune ricette non sono verificabili dai dati disponibili.':'Extra: some recipes cannot be verified from the available data.'):(it?'Extra: nessuna ricetta compatibile individuata.':'Extra: no compatible recipe identified.')));
+ guideHelp.push(el('p','dc-small',it?'Tocca una carta per vedere i motivi. Le quantità sono consigli, non limiti; le linee non sono combo simulate.':'Tap a card for its reasons. Quantities are guidance, not limits; routes are not simulated combos.'));body.append(helpDisclosure(it?'Come funziona la guida':'About the guide',guideHelp));return box;
 }
-const EVOLUTION_LABELS={en:{'evolve-connected':'More connected engine roles','evolve-bodies':'Fills playable-body gap','evolve-responses':'Fills response gap','evolve-diversity':'More distinct response types','evolve-recovery':'More recovery','evolve-draw':'More draw','evolve-access':'More direct engine access','evolve-dead':'Fewer unusable cards','evolve-xyz-routes':'More reachable material routes','evolve-dependent':'Fewer dependent cards','evolve-excess':'Reduces excess copies','evolve-size':'Trim above the deck minimum','evolve-power':'Stronger independent body','evolve-extra-access':'Nominally accessible Extra Deck monster'},it:{'evolve-connected':'Più ruoli collegati al motore','evolve-bodies':'Colma la carenza di corpi','evolve-responses':'Colma la carenza di risposte','evolve-diversity':'Risposte più diversificate','evolve-recovery':'Più recupero','evolve-draw':'Più pescata','evolve-access':'Più accesso al motore','evolve-dead':'Meno carte inutilizzabili','evolve-xyz-routes':'Più percorsi materiali','evolve-dependent':'Meno carte dipendenti','evolve-excess':'Riduce copie in eccesso','evolve-size':'Snellisce oltre il minimo','evolve-power':'Corpo indipendente più forte','evolve-extra-access':'Mostro Extra nominalmente accessibile'}};
+const EVOLUTION_LABELS={en:{'evolve-free-placement':'Higher access to a pair without using the Normal Summon','evolve-pair':'Optional cut · higher chance of a compatible opening pair','evolve-risk':'Opening without a strong body (%)','evolve-density':'Higher density of identified core cards','evolve-unusable':'Missing summon requirements','evolve-orphan':'Unsupported engine piece','evolve-outclassed':'Redundant weaker response','evolve-low-impact':'Low-impact slow response','evolve-connected':'More connected engine roles','evolve-bodies':'Fills playable-body gap','evolve-responses':'Fills response gap','evolve-diversity':'More distinct response types','evolve-recovery':'More recovery','evolve-draw':'More draw','evolve-access':'More direct engine access','evolve-dead':'Fewer unusable cards','evolve-xyz-routes':'More nominal material routes','evolve-dependent':'Fewer dependent cards','evolve-excess':'Reduces excess copies','evolve-size':'Trim above the deck minimum','evolve-goal':'Advances the active Expedition goal','evolve-body':'Higher ATK including compatible relics','evolve-power':'Stronger independent body','evolve-extra-access':'Nominally accessible Extra Deck monster'},it:{'evolve-free-placement':'Più accesso a una coppia senza Evocazione Normale','evolve-pair':'Taglio prudente · più coppie compatibili in apertura','evolve-risk':'Apertura senza corpo solido (%)','evolve-density':'Più densità delle carte chiave individuate','evolve-unusable':'Requisiti di evocazione mancanti','evolve-orphan':'Pezzo senza motore compatibile','evolve-outclassed':'Risposta più debole e ridondante','evolve-low-impact':'Risposta lenta e marginale','evolve-connected':'Più ruoli collegati al motore','evolve-bodies':'Colma la carenza di corpi','evolve-responses':'Colma la carenza di risposte','evolve-diversity':'Risposte più diversificate','evolve-recovery':'Più recupero','evolve-draw':'Più pescata','evolve-access':'Più accesso al motore','evolve-dead':'Meno carte inutilizzabili','evolve-xyz-routes':'Più percorsi materiali nominali','evolve-dependent':'Meno carte dipendenti','evolve-excess':'Riduce copie in eccesso','evolve-size':'Snellisce oltre il minimo','evolve-goal':'Avvicina all’obiettivo Expedition','evolve-body':'Più ATK con le reliquie compatibili','evolve-power':'Mostro più forte da evocare normalmente','evolve-extra-access':'Mostro Extra nominalmente accessibile'}};
 function evolutionAcceptButton(nativeCtx,snapshot,proposal){
  if(!snapshot)return null;const it=locale()==='it';
  const button=el('button','dc-accept-swap',it?'Accetta':'Accept');button.type='button';
@@ -2292,36 +3970,49 @@ function evolutionAcceptButton(nativeCtx,snapshot,proposal){
   nativeCtx.toast?.(labels[result.status]||labels.invalid);nativeCtx.redraw?.();
  });return button;
 }
+function primaryChange(plan){return plan?.trim||plan?.proposals?.[0]||plan?.packages?.[0]||null;}
 function quickEvolutionPanel(context,nativeCtx){
  if(!canApplyEvolution(nativeCtx))return null;
- const plan=context.getEvolution?.()||deckEvolution(context),proposal=plan.proposals?.[0]||plan.packages?.[0];
+ const plan=context.getEvolution?.()||deckEvolution(context),proposal=primaryChange(plan);
  if(!proposal)return null;
  const snapshot=evolutionSnapshot(nativeCtx),button=evolutionAcceptButton(nativeCtx,snapshot,proposal);if(!button)return null;
  const it=locale()==='it',row=el('div','dc-evolution-quick'),content=el('div','dc-evolution-quick-text');
  const outs=Array.isArray(proposal.remove)?proposal.remove:[proposal.remove],ins=Array.isArray(proposal.add)?proposal.add:proposal.add?[proposal.add]:[];
- content.append(el('strong','',it?'Miglioria consigliata':'Recommended upgrade'));
+ content.append(el('strong','',proposal.kind==='trim'?(it?'Snellisci Main · ':'Trim Main · ')+context.balance.main+' → '+(context.balance.main-outs.length):(it?'Miglioria consigliata':'Recommended upgrade')));
  const line=el('div','dc-evolution-quick-line');
  for(const c of outs)line.append(cardDetailName(c,context));
  if(ins.length){line.append(el('span','dc-evolution-arrow','→'));for(const c of ins)line.append(cardDetailName(c,context));}
- else line.append(el('span','dc-small',it?'Rimuovi ×1':'Remove ×1'));
- content.append(line);row.append(content,button);return row;
+ else line.append(el('span','dc-small',(it?'Rimuovi ×':'Remove ×')+outs.length));
+ content.append(line);
+ const gain=proposal.changes?.find(x=>x.code==='evolve-body');
+ const reason=gain?('ATK '+gain.before+' → '+gain.after+(it?' · incluse le reliquie':' · including relics')):
+    proposal.reasons?.map(code=>EVOLUTION_LABELS[it?'it':'en'][code]).find(Boolean);
+ const pair=proposal.changes?.find(x=>x.code==='evolve-pair'),risk=proposal.changes?.find(x=>x.code==='evolve-risk');
+ if(pair&&risk)content.append(el('span','dc-upgrade-reason',(it?'Taglio prudente · nessun ruolo rilevato. Coppia in 5 con ':'Optional cut · no identified role. Pair in 5 with ')+pair.name+' '+pair.before+'% → '+pair.after+'% · '+EVOLUTION_LABELS[it?'it':'en']['evolve-risk']+' '+risk.before+' → '+risk.after));
+ else if(proposal.changes?.some(x=>x.code==='evolve-free-placement')&&risk){const free=proposal.changes.find(x=>x.code==='evolve-free-placement');content.append(el('span','dc-upgrade-reason',(it?'Coppia senza Normal in 5: ':'Pair in 5 without Normal: ')+free.before+'% → '+free.after+'% · '+EVOLUTION_LABELS[it?'it':'en']['evolve-risk']+' '+risk.before+' → '+risk.after));}
+ else if(reason)content.append(el('span','dc-upgrade-reason',reason));
+ button.setAttribute('aria-label',button.textContent+' · '+outs.map(x=>x.name).join(', ')+' → '+ins.map(x=>x.name).join(', '));
+ row.append(content,button);return row;
 }
 function evolutionPanel(context,nativeCtx=null){
  const plan=context.getEvolution?context.getEvolution():deckEvolution(context);
- if(plan.state==='building')return null;
+ if(plan.state==='building'||plan.state==='pending')return null;
  const it=locale()==='it',labels=EVOLUTION_LABELS[locale()],box=el('details','dc-evolution');
- const top=plan.proposals[0],pack=plan.packages?.[0];
+ const top=plan.proposals[0],pack=plan.packages?.[0],trim=plan.trim;
  const snapshot=canApplyEvolution(nativeCtx)?evolutionSnapshot(nativeCtx):null;
  function accept(panel,proposal){const b=evolutionAcceptButton(nativeCtx,snapshot,proposal);if(b)panel.append(b);}
 
  const summary=el('summary','dc-evolution-summary');
- if(pack){summary.append(el('span','dc-guide-kicker',it?'Evolvi mazzo: ':'Evolve deck: '),el('span','dc-evolution-in',pack.add.length+' '+(it?'carte in sinergia':'cards together')));}
+ if(snapshot&&(pack||top||trim)){summary.textContent=it?'Motivi e alternative':'Reasons and alternatives';}
+ else if(pack){summary.append(el('span','dc-guide-kicker',it?'Evolvi mazzo: ':'Evolve deck: '),el('span','dc-evolution-in',pack.add.length+' '+(it?'carte in sinergia':'cards together')));}
  else if(top){
   summary.append(el('span','dc-guide-kicker',it?'Evolvi mazzo: ':'Evolve deck: '),el('span','dc-evolution-out',top.remove.name));
   if(top.add)summary.append(el('span','', ' → '),el('span','dc-evolution-in',top.add.name));
   else summary.append(el('span','dc-small',it?' · rimuovi una copia':' · trim one copy'));
  }else summary.append(el('span','dc-guide-kicker',it?'Evolvi mazzo · Nessuno scambio evidente':'Evolve deck · No clear upgrade'));
  box.append(summary);
+ const learnNote=learnEvolutionNote(plan);if(learnNote)box.append(learnNote);
+ if(trim){const item=el('div','dc-evolution-pair'),title=el('strong','',(it?'Rimuovi carte marginali · ':'Remove marginal cards · ')+trim.remove.length);item.append(title);for(const ref of trim.remove)item.append(cardDetailName(ref,context));const density=trim.changes.find(e=>e.code==='evolve-density');if(density)item.append(el('p','dc-small',it?'Accesso in 5 carte alle risorse individuate: stima, non win rate.':'Opening access to identified resources: proxy, not win rate.'));accept(item,trim);box.append(item);}
  box.append(el('p','dc-small',it?'Scambi suggeriti tra carte possedute. Ogni alternativa parte dal mazzo attuale; dopo una modifica Codex ricalcola. Premi Accetta per applicare lo scambio; nessuna modifica automatica.':'Suggested exchanges using owned cards. Each alternative starts from the current deck; Codex recalculates after each edit. Press Accept to apply the exchange; nothing is automatic.'));
  const packageAlternatives=el('details','dc-fold');packageAlternatives.append(el('summary','',it?'Altri pacchetti':'Other packages'));
  for(const [packageIndex,p] of (plan.packages||[]).entries()){
@@ -2331,7 +4022,7 @@ function evolutionPanel(context,nativeCtx=null){
   out.append(el('span','dc-small',it?'Rimuovi':'Remove'));inc.append(el('span','dc-small',it?'Aggiungi':'Add'));
   for(const c of p.remove)out.append(cardDetailName(c,context));for(const c of p.add)inc.append(cardDetailName(c,context));grid.append(out,el('span','dc-evolution-arrow','→'),inc);panel.append(grid);
   const metrics={dead:it?'Carte inutilizzabili':'Unusable cards',xyzRoutes:it?'Percorsi Xyz':'Xyz routes',connected:it?'Ruoli collegati':'Connected roles',bodyGap:it?'Carenza corpi':'Body gap',interactionGap:it?'Carenza risposte':'Response gap',diversity:it?'Diversità risposte':'Response diversity',access:it?'Accessi':'Access',recovery:it?'Recupero':'Recovery',draw:it?'Pescata':'Draw',dependent:it?'Carte dipendenti':'Dependent cards'};
-  const list=el('ul','dc-balance-list');for(const c of p.changes)list.append(el('li','', (metrics[c.code]||c.code)+' · '+c.before+' → '+c.after));for(const link of p.links)list.append(el('li','',context.index.get(link.from)?.name+' → '+context.index.get(link.to)?.name+' · '+(link.kind==='search'?(it?'ricerca':'search'):(it?'evocazione':'summon'))));for(const c of p.conditions)list.append(el('li','dc-warning',context.index.get(c.cardId)?.name+' · '+(c.restriction||(it?'Condizione del terreno':'Board condition'))));panel.append(list);accept(panel,p);(packageIndex===0?box:packageAlternatives).append(panel);
+  const list=el('ul','dc-balance-list');for(const c of p.changes)list.append(el('li','', (metrics[c.code]||c.code)+' · '+c.before+' → '+c.after));for(const link of p.links)list.append(el('li','',context.index.get(link.from)?.name+' → '+context.index.get(link.to)?.name+' · '+(link.kind==='search'?(it?'ricerca':'search'):(it?'evocazione':'summon'))));for(const c of p.conditions)list.append(el('li','dc-warning',context.index.get(c.cardId)?.name+' · '+(c.restriction||(it?'Condizione del terreno':'Board condition'))));panel.append(helpDisclosure(it?'Perché questo pacchetto?':'Why this package?',[list]));accept(panel,p);(packageIndex===0?box:packageAlternatives).append(panel);
  }
  if((plan.packages?.length||0)>1)box.append(packageAlternatives);
  const singlesPanel=el('details','dc-fold');singlesPanel.append(el('summary','',it?'Scambi singoli alternativi':'Alternative single swaps'));
@@ -2340,7 +4031,7 @@ function evolutionPanel(context,nativeCtx=null){
   const out=el('div','dc-evolution-tile dc-evolution-out');out.append(el('span','dc-small',it?'Rimuovi ×1':'Remove ×1'),cardDetailName(p.remove,context));header.append(out);
   if(p.add){header.append(el('span','dc-evolution-arrow','→'));const inc=el('div','dc-evolution-tile dc-evolution-in');inc.append(el('span','dc-small',(it?'Aggiungi ×1':'Add ×1')+(p.add.newlyAcquired?(it?' · NUOVA':' · NEW'):'')),cardDetailName(p.add,context));header.append(inc);}
   card.append(header);
-  const list=el('ul','dc-balance-list');for(const code of p.reasons){const change=p.changes.find(c=>c.code===code);list.append(el('li','', (labels[code]||code)+(change?' · '+change.before+' → '+change.after:'')));}card.append(list);accept(card,p);
+  const list=el('ul','dc-balance-list');for(const code of p.reasons){const change=p.changes.find(c=>c.code===code);list.append(el('li','', (labels[code]||code)+(change?' · '+change.before+' → '+change.after:'')));}card.append(helpDisclosure(it?'Perché questo scambio?':'Why this swap?',[list]));accept(card,p);
   (pack?singlesPanel:box).append(card);
  }
  if(pack&&plan.proposals.length)box.append(singlesPanel);
@@ -2349,13 +4040,15 @@ function evolutionPanel(context,nativeCtx=null){
  return box;
 }
 function describeEvidence(e,context){
+  if(e.code==='body-upgrade')return (locale()==='it'?'Alternativa più forte ai Mostri Normali senza sinergie · ':'Stronger alternative to unsupported Normal Monsters · ')+'ATK '+e.atk+' / DEF '+e.def;
+  if(e.code==='goal-fit')return 'Expedition · '+(EXPEDITION_GOALS[context.expedition?.goal]?.[locale()==='it'?0:1]||'');
   const l=words(),label=l.reasons[e.code]||BALANCE_LABELS[locale()][e.code]||PLAN_LABELS[locale()][e.code]||e.code;
   const extra=[];
   if(e.cardIds?.length)extra.push(e.cardIds.map(id=>context.index.get(Number(id))?.name||id).join(', '));
   if(e.setupIds?.length)extra.push((locale()==='it'?'Setup: ':'Setup: ')+e.setupIds.map(id=>context.index.get(Number(id))?.name||id).join(', '));
   if(e.relic){const r=context.relics.find(x=>x.key===e.relic);extra.push(r?.name||e.relic);}
   if(e.graph){const g=e.graph,it=locale()==='it';const fmt=x=>String(x).replaceAll('-',' ');for(const n of g.nodes||[]){extra.push(`${fmt(n.role)}: ${n.status==='conditional'?(it?'condizionale':'conditional'):(it?'risorsa mancante':'missing resource')}`);for(const r of n.requirements||[])extra.push(`${fmt(r.code)} ${r.found}/${r.required}`);}for(const [label,items] of [[it?'Condizioni':'Conditions',g.conditions],[it?'Costi':'Costs',g.costs],[it?'Risultati':'Results',g.results],[it?'Vincoli':'Locks',g.locks]])if(items?.length)extra.push(`${label}: ${items.map(fmt).join(', ')}`);if(e.fusionRecipe?.length)extra.push((it?'Componenti (ricetta, non effetti ereditati)':'Components (recipe, not inherited effects)')+': '+e.fusionRecipe.join(', '));}
-  if(e.method)extra.push(e.method);
+  if(e.method)extra.push(e.method);if(e.route==='synchro-climb'&&e.intermediate?.length)extra.push((locale()==='it'?'Passaggi Extra: ':'Extra steps: ')+e.intermediate.map(id=>context.index.get(id)?.name||id).join(' + '));
   if(e.stat&&e.value!=null)extra.push(`${String(e.stat).toUpperCase()} ${e.value>0?'+':''}${e.value}`);
   if(Array.isArray(e.missing)&&e.missing.length)extra.push(e.missing.join(', '));
   if(e.targets?.length)extra.push(e.targets.map(t=>typeof t==='object'?`${context.index.get(Number(t.partnerId))?.name||t.partnerId} + ${context.index.get(Number(t.extraId))?.name||t.extraId} (${t.method})`:t).join(', '));
@@ -2365,12 +4058,11 @@ function describeEvidence(e,context){
   return `${label}${extra.length?' · '+extra.join(' · '):''}`;
 }
 function cardRow(row,context){
-  const l=words(),li=el('li','dc-card-row');const name=el('strong','',row.name);const top=el('div','dc-card-name');top.append(name,badges(row));li.append(top);
-  const summary=el('p','dc-small',`${l.owned}: ${row.owned} · ${l.inDeck}: ${row.inDeck}${row.copyAdvice?' / '+row.copyAdvice.target+' '+(locale()==='it'?'consigliate':'recommended'):''} · Codex ${row.score} pt`);li.append(summary);
-  const desc=el('details','dc-evidence'),sum=el('summary','',l.why);desc.append(sum);
+  const l=words(),li=el('li','dc-card-row'),top=el('div','dc-card-name');const photo=compactCardPhoto(row.cardId,row.name);if(photo)top.append(photo);top.append(el('strong','dc-card-label',row.name),badges(row));
+  const summary=el('p','dc-small',`${l.owned}: ${row.owned} · ${l.inDeck}: ${row.inDeck}${row.copyAdvice?' / '+row.copyAdvice.target+' '+(locale()==='it'?'consigliate':'recommended'):''} · Codex ${row.score} pt`);
   const reasons=el('ul','dc-reason-list');for(const e of row.evidence.filter(x=>x.code!=='relic-total'))reasons.append(el('li','',describeEvidence(e,context)));
   for(const w of row.warnings)reasons.append(el('li','dc-warning',describeEvidence(w,context)));
-  if(!reasons.childElementCount)reasons.append(el('li','',l.marked));desc.append(reasons);li.append(desc);return li;
+  if(!reasons.childElementCount)reasons.append(el('li','',l.marked));const desc=helpDisclosure(l.why,[summary,reasons]);desc.classList.add('dc-row-why');li.append(top,desc);return li;
 }
 function packRow(p){const l=words(),li=el('li','dc-pack-row');li.append(el('strong','',p.name),el('p','dc-small',`★ ${p.favorites} · ✦ ${p.suggested} · ${l.catalog}: ${p.possibleCards}`));if(p.top.length)li.append(el('p','dc-small',p.top.map(x=>x.name).join(' · ')));return li;}
 function balancePanel(context){
@@ -2390,8 +4082,7 @@ function advicePanel(context,ranked,packRows=[],scope='shop'){
   const l=words(),root=el('section','dc-panel');root.dataset.dcPanel=scope;
   const header=el('p','dc-subtitle',`${context.character?.name||''} · ${context.variant?context.loadout?.name||'':context.character?.loadout_name||context.loadout?.name||''}`);
   if(header.textContent.replace(/[ ·]/g,''))root.append(header);
-  const legend=el('div','dc-legend');legend.append(el('span','dc-player','★ '+l.favorite),el('span','dc-suggested','✦ '+l.recommended),el('span','dc-conditional','◇ '+l.conditional),el('span','dc-avoid','✕ '+l.avoid));root.append(legend);
-  root.append(el('p','dc-small',l.scope));
+  const legend=el('div','dc-legend');legend.append(el('span','dc-player','★ '+l.favorite),el('span','dc-suggested','✦ '+l.recommended),el('span','dc-conditional','◇ '+l.conditional),el('span','dc-avoid','✕ '+l.avoid));root.append(helpDisclosure(locale()==='it'?'Legenda e criteri':'Legend and criteria',[legend,el('p','dc-small',l.scope)]));
   const balance=balancePanel(context);if(balance&&scope!=='deck')root.append(balance);
   const picks=ranked.filter(x=>x.recommendation!=='none'||x.mark!==0).slice(0,20);
   if(picks.length){const list=el('ol','dc-list');picks.forEach(x=>list.append(cardRow(x,context)));root.append(list);}else root.append(el('p','dc-small',l.empty));
@@ -2437,6 +4128,11 @@ function adviceTier(row){if(!row)return 2;if(row.mark===-1)return 3;if(row.recom
 function compareGuide(a,b,context){
  const guide=context.getGuide?context.getGuide():liveBuildPlan(context,id=>context.getScore?context.getScore(id,'deck'):scoreCard(id,context,{location:'deck'}));
  if(a?.mark===-1||b?.mark===-1)return (a?.mark===-1)-(b?.mark===-1);
+ if(guide.atMinimum){
+  const change=primaryChange(context.evolution),ids=new Set([change?.add].flat().filter(Boolean).map(c=>c.cardId));
+  if(guide.extraNext)ids.add(guide.extraNext.cardId);
+  const delta=Number(ids.has(b?.cardId))-Number(ids.has(a?.cardId));if(delta)return delta;
+ }
  // The sole current next card is first. Every other suggestion precedes conditional and neutral cards.
  const tier=adviceTier(a)-adviceTier(b);if(tier)return tier;
  const next=(b?.cardId===guide.next?.cardId)-(a?.cardId===guide.next?.cardId);if(next)return next;
@@ -2447,20 +4143,20 @@ function compareGuide(a,b,context){
    for(let i=0;i<order.length;i++){const group=guide.groups.find(g=>g.id===order[i]),j=group.items.findIndex(c=>c.cardId===row.cardId);if(j>=0){bonus=(order.length-i)*4-j;break;}}
    return (Number(row.score)||0)+(Number(row.balancePriority)||0)+bonus;
  };
- return weight(b)-weight(a)||(Number(b?.score)||0)-(Number(a?.score)||0)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);
+ return weight(b)-weight(a)||(Number(b?.score)||0)-(Number(a?.score)||0)||nativeStrategicTie(a,b,context)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);
 }
-function compareBalance(a,b){return adviceTier(a)-adviceTier(b)||(Number(b?.balancePriority)||0)-(Number(a?.balancePriority)||0)||(Number(b?.score)||0)-(Number(a?.score)||0)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);}
-function compareCodex(a,b){return codexTier(a)-codexTier(b)||(Number(b?.score)||0)-(Number(a?.score)||0)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);}
+function compareBalance(a,b,context){return adviceTier(a)-adviceTier(b)||(Number(b?.balancePriority)||0)-(Number(a?.balancePriority)||0)||(Number(b?.score)||0)-(Number(a?.score)||0)||nativeStrategicTie(a,b,context)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);}
+function compareCodex(a,b,context){return codexTier(a)-codexTier(b)||(Number(b?.score)||0)-(Number(a?.score)||0)||nativeStrategicTie(a,b,context)||(Number(a?.cardId)||0)-(Number(b?.cardId)||0);}
 
 /* On-demand analysis keeps the native editor responsive. A chosen strategy
  * is only a recommendation; every physical deck edit requires explicit click. */
 function strategyView(context,nativeCtx,state){
  const it=locale()==='it',box=el('details','dc-strategy'),summary=el('summary','dc-guide-summary');
- const key=JSON.stringify([context.runRef,context.characterIndex,context.variant,context.planningMinimum,context.pool,Object.entries(context.marks).sort(),context.relics.map(r=>r.key)]);
+ const key=JSON.stringify([context.runRef,context.characterIndex,context.variant,context.planningMinimum,context.pool,context.expedition?.goal,Object.entries(context.marks).sort(),context.relics.map(r=>r.key)]);
  if(state.key!==key){state.key=key;state.plans=null;state.chosen=null;}
  summary.append(el('strong','',it?'Strategia completa':'Full deck strategy'));box.append(summary);
  if(state.chosen!=null||state.plans!=null)box.open=true;
- box.append(el('p','dc-small',it?'Confronta motori dalla collezione, con linee di partenza, risposte e recupero. Nessuna modifica automatica.':'Compare engines from your collection, opening routes, responses and recovery. No automatic changes.'));
+ box.append(helpDisclosure(it?'Come funziona la strategia':'About strategy',[el('p','dc-small',it?'Confronta motori dalla collezione, con linee di partenza, risposte e recupero. Nessuna modifica automatica.':'Compare engines from your collection, opening routes, responses and recovery. No automatic changes.')]));
  if(!state.plans){
   const button=el('button','dc-accept-swap',it?'Trova strategie':'Find strategies');button.type='button';
   button.addEventListener('click',event=>{event.preventDefault();button.disabled=true;button.textContent=it?'Analisi…':'Analyzing…';setTimeout(()=>{try{state.plans=strategicPlans(context);}catch{state.plans=[];nativeCtx.toast?.(it?'Analisi non disponibile':'Analysis unavailable');}nativeCtx.redraw?.();},0);});
@@ -2472,7 +4168,7 @@ function strategyView(context,nativeCtx,state){
   const tile=el('article','dc-strategy-card'+(state.chosen===i?' dc-strategy-selected':''));
   tile.append(el('strong','',p.name+(i===0?(it?' · Consigliata':' · Recommended'):'')),el('p','dc-small',p.main.length+' Main / '+p.extra.length+' Extra · '+p.metrics.starters+' '+(it?'starter':'starters')+' · '+p.metrics.recovery+' '+(it?'recuperi':'recovery')));
   const keys=el('div','dc-strategy-keys');for(const c of p.keyCards)keys.append(cardDetailName(c,context));tile.append(keys);
-  const routes=el('p','dc-small',(it?'Mani con coppia materiale nominale: ':'Hands with nominal material pair: ')+Math.round(p.metrics.pairHands/p.metrics.samples*100)+'% · '+p.metrics.routeCount+' '+(it?'percorsi':'routes'));tile.append(routes);if(p.metrics.fusionHands)tile.append(el('p','dc-small',(it?'Mani con materiali + magia Fusione: ':'Hands with materials + Fusion spell: ')+Math.round(p.metrics.fusionHands/p.metrics.samples*100)+'%'));
+  const routes=el('p','dc-small',(it?'Mani con coppia materiale nominale: ':'Hands with nominal material pair: ')+Math.round(p.metrics.pairHands/p.metrics.samples*100)+'% · '+p.metrics.routeCount+' '+(it?'percorsi':'routes'));const why=[routes];if(p.metrics.fusionHands)why.push(el('p','dc-small',(it?'Mani con materiali + magia Fusione: ':'Hands with materials + Fusion spell: ')+Math.round(p.metrics.fusionHands/p.metrics.samples*100)+'%'));tile.append(helpDisclosure(it?'Dettagli della strategia':'Strategy details',why));
   const list=el('details','dc-fold');list.append(el('summary','',it?'Lista completa':'Full list'));
   for(const [label,ids] of [['Main',p.main],['Extra',p.extra]]){
    const section=el('section','dc-strategy-list');section.append(el('strong','',label));
@@ -2640,13 +4336,13 @@ function decisionTraceReview(raw){
 }
 function decisionTraceExport(trace){
  if(trace?.kind!=='decision-trace')throw Error('No trace');
- return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.3.0',buildFlag:'release.1.3.0',kind:'decision-episode-evidence',competitiveEligible:false,evidenceKind:'imported-native-report',summary:{duels:trace.duels,windows:trace.windows,episodes:trace.episodes,chosenEpisodes:trace.chosenEpisodes,unknownWindows:trace.unknown},records:trace.rows.map(r=>({...r,causal:false})),limitations:['Imported native trace report is not replayed by Codex.','Repeated prompts grouped within duel/turn/card; neither independent trials nor optimality or resolution evidence. The report may not enumerate all responses; missing trace fields cannot establish certainty.','Exact deck/engine/mod fingerprints unavailable, no current Builder score changes.']};
+ return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.4.0',buildFlag:CODEX_BUILD_FLAG,kind:'decision-episode-evidence',competitiveEligible:false,evidenceKind:'imported-native-report',summary:{duels:trace.duels,windows:trace.windows,episodes:trace.episodes,chosenEpisodes:trace.chosenEpisodes,unknownWindows:trace.unknown},records:trace.rows.map(r=>({...r,causal:false})),limitations:['Imported native trace report is not replayed by Codex.','Repeated prompts grouped within duel/turn/card; neither independent trials nor optimality or resolution evidence. The report may not enumerate all responses; missing trace fields cannot establish certainty.','Exact deck/engine/mod fingerprints unavailable, no current Builder score changes.']};
 }
 function reviewExport(imported,context){
  // Native metadata is never forwarded as an observed result. Export only
  // aggregate diagnostics, deck composition and provenance; no raw identifiers.
  const r=reviewObservations(imported,context),current=currentReviewSetup(context);
- return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.3.0',buildFlag:'release.1.3.0',kind:'review-evidence',competitiveEligible:false,evidenceKind:'observed-partial',context:{deck:current?{main:reviewSorted(current.main),extra:reviewSorted(current.extra)}:null,gameVersion:current?.version||'unknown',versionVerified:!!current?.versionVerified,limitations:['Imported Chronicles partial observations; no counterfactual, no pilot attribution; active relic effects and mod fingerprints are not known.']},records:r.checks.map(x=>({...x})),sample:{sameRunCompositionAndHeldRelics:r.matched.length,sameContextUnverifiedVersion:r.versionUnknown.length,historicalOrDifferentContext:r.related.length,unlinked:r.unlinked.length}};
+ return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.4.0',buildFlag:CODEX_BUILD_FLAG,kind:'review-evidence',competitiveEligible:false,evidenceKind:'observed-partial',context:{deck:current?{main:reviewSorted(current.main),extra:reviewSorted(current.extra)}:null,gameVersion:current?.version||'unknown',versionVerified:!!current?.versionVerified,limitations:['Imported Chronicles partial observations; no counterfactual, no pilot attribution; active relic effects and mod fingerprints are not known.']},records:r.checks.map(x=>({...x})),sample:{sameRunCompositionAndHeldRelics:r.matched.length,sameContextUnverifiedVersion:r.versionUnknown.length,historicalOrDifferentContext:r.related.length,unlinked:r.unlinked.length}};
 }
 
 /*
@@ -2666,14 +4362,22 @@ const liveNumber=x=>{const v=liveText(x).replace(/[,.\s]/g,'');return /^\d+$/.te
 const liveArray=(root,sel)=>[...root.querySelectorAll(sel)];
 function liveShown(x){
  if(!x||x.hidden||x.closest('[hidden],[aria-hidden="true"]'))return false;
- if(typeof x.checkVisibility==='function'){try{if(!x.checkVisibility({checkOpacity:false,checkVisibilityCSS:true}))return false;}catch{}}
- return true;
+ if(typeof x.checkVisibility==='function'){try{if(!x.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}))return false;}catch{}}
+ const view=x.ownerDocument?.defaultView;
+ const width=view?.innerWidth,height=view?.innerHeight;
+ // Layout-free DOM fixtures have no viewport; real documents must intersect it.
+ if(!Number.isFinite(width)||!Number.isFinite(height))return true;
+ const rect=x.getBoundingClientRect();
+ return rect.width>0&&rect.height>0&&
+  Math.max(rect.left,0)<Math.min(rect.right,width)&&
+  Math.max(rect.top,0)<Math.min(rect.bottom,height);
 }
-const liveEnabled=x=>liveShown(x)&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';
+const liveEnabled=x=>liveShown(x)&&!x.disabled&&!x.hasAttribute('disabled')&&x.getAttribute('aria-disabled')!=='true';
+const LIVE_PHASES={1:'DP',2:'SP',4:'MP1',8:'BP',256:'MP2',512:'EP'};
 function liveCampaign(api,doc){
  if(typeof api?.screen!=='function'||api.screen()!=='duel'||typeof api.state!=='function')return null;
  const run=api.state()?.run;const version=typeof api.content==='function'?(api.content()?.gameVersion||api.content()?.version):null;
- if(typeof version==='string'&&/^0\.\d+\.\d+$/.test(version)&&version!=='0.2.71'&&version!=='0.2.70')return null;
+ if(typeof version==='string'&&/^0\.\d+\.\d+$/.test(version)&&!['0.2.70','0.2.71','0.2.72'].includes(version))return null;
  if(!run||run.stage!=='duel'||run.sandbox||!run.started_at||!run.duel||!Array.isArray(run.selected)||!run.selected.length||!Array.isArray(run.pool))return null;
  if(run.tag||run.online||run.pvp||/tag|online|pvp|collector|draft-duel|replay|sandbox/i.test(String(run.history_mode||'')+' '+String(run.mode||'')+' '+String(run.historyMode||'')))return null;
  const root=doc.querySelector('#app > .duel');
@@ -2717,16 +4421,19 @@ function readLiveDuel(root,context,doc=root.ownerDocument){
  const piles={};
  for(const k of ['extra','grave','banished']){const el=root.querySelector('.zone.pile[data-pile="0,'+k+'"]');if(liveShown(el))piles[k]={count:liveNumber(el.querySelector('.count')?.textContent),ready:el.classList.contains('summon-ready')&&liveEnabled(el)};}
  const phases=liveArray(root,'.phases [data-phase]').filter(liveShown);
- const phase=liveText(phases.find(x=>x.classList.contains('active'))?.textContent)||'?';
- const phaseChoices=phases.filter(liveEnabled).map(x=>liveText(x.textContent));
- const ownTurn=!!root.querySelector('.field-character.own.fx-turn')||phaseChoices.some(x=>/^(BP|MP2|EP)$/i.test(x));
+ const activePhase=phases.find(x=>x.classList.contains('active'));
+ // Native button IDs are independent of translated labels.
+ const phase=LIVE_PHASES[activePhase?.getAttribute('data-phase')]||liveText(activePhase?.textContent)||'?';
+ const phaseButtons=phases.filter(liveEnabled).map(x=>({phase:LIVE_PHASES[x.getAttribute('data-phase')]||'',label:liveText(x.textContent)}));
+ const phaseChoices=phaseButtons.map(x=>x.label);
+ const ownTurn=!!root.querySelector('.field-character.own.fx-turn')||phaseButtons.some(x=>/^(BP|MP2|EP)$/.test(x.phase));
  const enemyTurn=!!root.querySelector('.field-character:not(.own).fx-turn');
  const hp={own:liveNumber(root.querySelector('.lpbar .life:not(.enemy) strong')?.textContent),enemy:liveNumber(root.querySelector('.lpbar .life.enemy strong')?.textContent)};
  const turn=liveNumber(root.querySelector('.lpbar .turn b')?.textContent);
  const prompt=liveArray(root,'.prompt,.field-selection,.field-reaction,.reaction-picker,.return-prompt').find(liveShown);
  const heading=liveText(prompt?.querySelector('.pick-heading h3,h3,.field-selection-panel strong,.reaction-context')?.textContent||prompt?.getAttribute('aria-label'));
  const source=liveText(prompt?.querySelector('.pick-heading small')?.textContent);
- const targets=[];
+ const targets=[],visibleTargetCount=prompt?liveArray(prompt,'button.cardbtn[data-target]').filter(e=>liveEnabled(e)&&!e.classList.contains('selected')).length:0;
  if(prompt)for(const e of liveArray(prompt,'button.cardbtn[data-target][data-preview]').filter(liveEnabled)){
   if(e.querySelector('.card-place.enemy,.misprint')||e.classList.contains('selected'))continue;
   const place=liveText(e.querySelector('.card-place')?.textContent),name=liveText(e.querySelector('span')?.textContent),id=liveCardId(e.getAttribute('data-preview')),card=id&&context?.index?.get(id);
@@ -2737,12 +4444,22 @@ function readLiveDuel(root,context,doc=root.ownerDocument){
  // internal responses; inspect only enabled text controls.
  const pop=liveArray(doc,'.action-pop').find(liveShown);
  const popChoices=pop?liveArray(pop,'button[data-act]').filter(liveEnabled).map(x=>liveText(x.querySelector('b')?.textContent||x.textContent)).filter(Boolean):[];
+ const blockedReason=pop?liveText(pop.querySelector('.action-note')?.textContent):'';
  const inspected=liveText(root.querySelector('.inspection h3')?.textContent);
  const inspectedCard=enemy.some(c=>liveNorm(c.name)===liveNorm(inspected))?null:[...hand,...own].find(c=>liveNorm(c.name)===liveNorm(inspected))||null;
- const reactionPicker=liveArray(root,'.reaction-picker button').filter(liveEnabled).map(e=>liveText(e.querySelector('span')?.textContent)).filter(Boolean);
+ const reactionPicker=liveArray(root,'.reaction-picker button[data-reaction-index]').filter(liveEnabled).map(e=>liveText(e.querySelector('span')?.textContent)).filter(Boolean);
+ const otherReactions=liveArray(root,'.reaction-orb.reaction-available').some(liveEnabled);
+ // Native field selection can be drawn without a prompt panel. Count highlighted
+ // choices, but do not read identity or stats of any opposing face-down cards.
+ const fieldTargets=liveArray(root,'.mat .zone.selectable[data-field-target],.duel-main > .hand > .selectable[data-field-target]').filter(liveEnabled);
+ const fieldTargetCount=fieldTargets.filter(x=>!x.classList.contains('target-picked')).length;
+ const fieldSelectedCount=fieldTargets.filter(x=>x.classList.contains('target-picked')).length;
+ const confirmSelection=liveArray(root,'button[data-do="confirm-target"],button[data-do="unselect-done"],button[data-do="confirm-places"]').find(liveEnabled);
+ const confirmLabel=liveText(confirmSelection?.getAttribute('aria-label')||confirmSelection?.getAttribute('title')||confirmSelection?.textContent);
+ const returnToSelection=!!prompt?.classList.contains('return-prompt');
  const reactions=[...hand,...own].filter(c=>c.reactions).map(c=>({name:c.name,id:c.id,label:c.reactions,forced:c.forced}));
  const pickCount=liveText(prompt?.querySelector('.pick-count')?.textContent);
- return {hand,own,enemy,piles,ownHidden,ownMonsterCount,enemyHidden,enemyMonsters,enemyBackRow,relics:[...relicMap.values()],curses,phase,phaseChoices,ownTurn:ownTurn&&!enemyTurn,enemyTurn,turn,hp,prompt:prompt?{heading,source,pickCount,targets,reaction:!!root.querySelector('.field-reaction')}:null,popChoices,inspectedCard,reactionPicker,reactions};
+ return {hand,own,enemy,piles,ownHidden,ownMonsterCount,enemyHidden,enemyMonsters,enemyBackRow,relics:[...relicMap.values()],curses,phase,phaseChoices,phaseButtons,ownTurn:ownTurn&&!enemyTurn,enemyTurn,turn,hp,prompt:prompt?{heading,source,pickCount,targets,visibleTargetCount,reaction:!!root.querySelector('.field-reaction')}:null,popChoices,popOpen:!!pop,blockedReason,inspectedCard,reactionPicker,reactions,otherReactions,fieldTargetCount,fieldSelectedCount,confirmLabel,returnToSelection};
 }
 const liveNamed=(list,name)=>list.some(c=>liveNorm(c.name)===liveNorm(name));
 const liveFamily=(c,word)=>liveNorm(c?.name).includes(liveNorm(word));
@@ -2774,56 +4491,163 @@ function liveSearchRank(target,v,context){
  if(incomingEffects(c,visible).some(e=>e.kind==='summon'&&e.zone.includes('hand'))){score+=4;reasons.push('visible-hand-access');}
  if(effectEdges(c).some(e=>e.kind==='summon'&&e.zone.includes('hand')&&effectTargets(c,v.hand.filter(x=>x.card).map(x=>x.card),e).length)){score+=3;reasons.push('visible-hand-partner');}
  if(effectConflict(c,context?.deck||[])){score-=6;reasons.push('deck-conflict');}
+ score+=goalPriority(context,target.id);if(goalConflict(context,target.id))score-=10;
  const advice=context?.getScore?.(target.id,'deck');if(advice?.recommendation==='suggested')score+=2;if(advice?.mark===-1)score-=3;
  return {...target,score,reasons};
+}
+// Board-dependent utility is a hypothesis, never an assertion of legality.
+// Keep symmetric board wipes separate from targeted and one-sided removal.
+function liveUtility(c,v,context){
+ if(!c?.card||c.negated)return {score:0,reason:null};
+ const d=liveNorm(c.card.desc),p=balanceProfile(c.card,context?.deck||[]),type=liveCardType(c);
+ if(/destroy all monsters on the field/.test(d))return v.enemyMonsters>0&&v.ownMonsterCount===0?{score:10,reason:'wipe-empty'}:{score:0,reason:null};
+ if(/destroy all spell and trap cards your opponent controls|destroy all spells and traps your opponent controls/.test(d)&&v.enemyBackRow>0)return {score:9,reason:'backrow'};
+ if(/target 1 (?:spell\/trap|spell or trap)(?: card)? (?:on the field|your opponent controls)|destroy 1 (?:spell\/trap|spell or trap)(?: card)? on the field/.test(d)&&v.enemyBackRow>0)return {score:7,reason:'backrow'};
+ if(/(?:destroy|banish|return).{0,70}monster(?:s)? your opponent controls|target 1 (?:face-up )?monster your opponent controls.{0,80}(?:destroy|banish|return|take control)/.test(d)&&v.enemyMonsters>0)return {score:7,reason:'removal'};
+ if(p.draw)return {score:9,reason:'draw'};
+ if(p.directTutor||liveRole(c,'search')){
+  const row=context?.getScore?.(c.id,'deck');
+  if(!evMissing(row).length&&!/if this card is (?:sent|destroyed)|when this card is (?:sent|destroyed)/.test(d))return {score:8,reason:'access'};
+ }
+ if((p.recovery||/target 1 monster in (?:your|either) (?:graveyard|gy); special summon/.test(d))&&v.piles?.grave?.count>0)return {score:6,reason:'recovery'};
+ if((type&1)&&v.ownMonsterCount===0&&/if you control no (?:monsters|cards)[,:]? (?:you can )?special summon this card/.test(d))return {score:7,reason:'empty-field-special'};
+ if((type&1)&&p.nominalAccess)return {score:5,reason:'engine'};
+ if((type&1)&&p.normalBody&&v.ownMonsterCount===0)return {score:4,reason:'body'};
+ if((type&4)&&p.interaction)return {score:3,reason:'trap'};
+ return {score:0,reason:null};
+}
+function liveUtilityText(reason,it){return ({
+ 'wipe-empty':it?'Hai il campo mostri vuoto e l’avversario no; la rimozione globale può liberare il campo. Verifica immunità e altre risposte.':'Your monster field is empty and the opponent has monsters; a board wipe may clear the field. Check immunity and responses.',
+ 'backrow':it?'L’avversario ha Magie/Trappole sul campo: verifica il bersaglio, le protezioni e se conviene rimuoverle prima di svilupparti.':'The opponent has backrow: check the target, protection and whether to remove it before developing.',
+ 'removal':it?'L’avversario ha mostri; verifica il bersaglio e risposte prima di usare la rimozione.':'The opponent has monsters; check the target and responses before using removal.',
+ 'draw':it?'L’effetto permette di accedere a nuove risorse. Verifica costi, eventuali limiti e carte rimaste nel mazzo.':'The effect can provide new resources. Check costs, restrictions and cards left in the Deck.',
+ 'access':it?'Può aprire l’accesso al motore: verifica il bersaglio e le condizioni mostrate.':'It can give engine access; check the displayed targets and conditions.',
+ 'recovery':it?'Nel tuo Cimitero ci sono carte; verifica se esiste un bersaglio valido per il recupero.':'Your Graveyard has cards; check whether it has a valid recovery target.',
+ 'empty-field-special':it?'Il campo mostri proprio è vuoto: verifica se questa estensione è disponibile senza usare la Normal Summon.':'Your monster field is empty: check whether this extension is available without using the Normal Summon.',
+ 'engine':it?'È un elemento di sviluppo del motore; verifica condizioni, costo e lock.':'This is an engine development piece; check condition, cost and lock.',
+ 'body':it?'Hai il campo mostri vuoto; può essere un corpo per iniziare. Non assumo Normal Summon disponibile.':'Your monster field is empty; it may provide a starting body. Remaining Normal Summons are unknown.',
+ 'trap':it?'Può fornire interazione futura; se la posizioni, verifica quando sarà attivabile.':'It may provide future interaction; if set, check when it can be activated.'
+ })[reason]||'';}
+// Use public battle stats only. Never assume a face-down target's DEF,
+// direct-attack permission, remaining attacks or the outcome of a chain.
+function combatHint(v,ctx,it,out){
+ const ready=liveOwnMonsters(v).filter(c=>c.canAttack&&!c.defense&&Number.isFinite(c.atk)&&c.atk>0)
+  .sort((a,b)=>a.atk-b.atk||a.id-b.id);
+ if(!ready.length)return null;
+ const burn=ctx?.expedition?.goal==='burn';
+ const lp=v.hp?.enemy;
+ const warn=(v.enemyBackRow||v.enemyHidden)?(it?' Attenzione alle carte coperte o in seconda fila.':' Watch for sets or back-row responses.'):'';
+ const caution=it?' Verifica bersaglio, effetti e risposte: nessuna chiusura garantita.':' Check targeting, effects and responses; no guaranteed lethal.';
+ if(v.enemyMonsters===0){
+  if(burn)return out('check','burn-hold',it?'Evita l’attacco diretto':'Avoid direct attacks',it?'Burn richiede zero danni da battaglia. Cerca danni da effetto.':'Burn requires zero battle damage. Look for effect damage.');
+  const enough=lp>0&&ready.find(c=>c.atk>=lp),pick=enough||ready[ready.length-1];
+  const sum=ready.reduce((n,c)=>n+c.atk,0);
+  return out('conditional','attack-open-field',(it?'Valuta l’attacco con ':'Consider attacking with ')+pick.name,
+   (it?'Campo avversario libero. ':'No opposing monsters. ')+pick.atk+' ATK'+(lp>0?' / '+lp+' LP':'')+
+   (ready.length>1?(it?' · ATK disponibile in totale ':' · Total ready ATK ')+sum:'')+
+   (lp>0&&sum>=lp?(it?'. Sulla carta basta per chiudere.':'. Enough on paper.'):'')+warn+caution,pick.id);
+ }
+ const pairs=[];
+ for(const a of ready)for(const d of v.enemy){
+  if(!d.faceUp||d.location!=='monster'||burn&&!d.defense)continue;
+  const stat=d.defense?d.def:d.atk;
+  if(!Number.isFinite(stat)||stat<0||a.atk<=stat)continue;
+  const damage=d.defense?0:a.atk-stat;
+  pairs.push({a,d,stat,damage,finish:lp>0&&damage>=lp});
+ }
+ pairs.sort((x,y)=>Number(y.finish)-Number(x.finish)||y.stat-x.stat||x.a.atk-y.a.atk||x.d.id-y.d.id);
+ if(pairs.length){
+  const {a,d,stat,damage}=pairs[0];
+  return out('conditional','battle-favorable-stat',a.name+' → '+d.name,
+   a.atk+' ATK > '+stat+(d.defense?' DEF':' ATK')+
+   (d.defense?(it?'. Verifica eventuali danni perforanti.':'. Check for piercing damage.'):(it?' · Danno teorico ':' · Potential damage ')+damage+'.')+
+   (ready.some(o=>o.atk>a.atk)?(it?' Tieni libero l’attaccante più forte.':' Keep the stronger attacker available.'):'')+warn+caution,a.id);
+ }
+ return out('check',burn?'burn-hold':'battle-review',burn?(it?'Preserva l’obiettivo Burn':'Keep the Burn goal'):(it?'Controlla i possibili bersagli':'Review attack targets'),
+  burn?(it?'Nessuna difesa scoperta superabile senza rischiare danni da battaglia.':'No clear face-up defense target. Avoid battle damage.'):
+  (it?'I valori visibili non indicano uno scambio favorevole. Controlla effetti, coperte e posizioni prima di attaccare.':'Visible stats show no favorable trade. Check effects, sets and positions first.'));
 }
 function liveHint(view,context,lang='en'){
  const it=lang==='it',out=(kind,rule,title,reason,cardId=null)=>({kind,rule,title,reason,cardId,evidenceKind:kind==='offered'?'visible-ui-option':kind==='conditional'?'visible-board-hypothesis':'abstention'});
  if(!view||view.turn==null||view.phase==='?'||!['own','enemy','hand','reactions','reactionPicker','popChoices','relics'].every(k=>Array.isArray(view[k])))return out('check','unknown-ui',it?'Interfaccia non riconosciuta':'Unrecognized interface',it?'Non posso verificare lo stato del duello.':'Cannot verify this duel state.');
  const t=view.prompt,own=liveOwnMonsters(view);
- if(t?.reaction||view.reactions.length||view.reactionPicker.length){
+ if(t?.reaction||view.reactions.length||view.reactionPicker.length||view.otherReactions){
   const forced=view.reactions.find(x=>x.forced);
   if(forced)return out('offered','forced-reaction',it?'Effetto obbligatorio disponibile':'Mandatory effect available',forced.name+' · '+(it?'Completa la catena richiesta dal gioco.':'Complete the mandatory chain offered by the game.'),forced.id);
   const red=view.reactions.find(c=>c.id===26118970),black=view.reactions.find(c=>c.id===73580471);
   if(red&&black&&view.enemyMonsters+view.enemyBackRow>0)return out('conditional','rose-chain',it?'Valuta Red Rose prima di Black Rose':'Consider Red Rose before Black Rose',it?'Entrambi gli effetti sono mostrati. Se vuoi ripulire, Red CL1 e Black CL2 possono lasciare il bersaglio di recupero dopo il wipe; verifica costi, altre catene e campo proprio.':'Both effects are shown. If wiping is useful, Red CL1 then Black CL2 can leave the recovery target after the wipe; check costs, other chains and your board.',red.id);
+  if(view.otherReactions&&!view.reactions.length&&!view.reactionPicker.length)return out('offered','chain-other-location',it?'Apri gli effetti disponibili ✦':'Open available effects ✦',it?'Il gioco mostra una risposta da un’altra zona. Apri la scelta nativa per vedere quale effetto; non assumo bersagli o costi.':'The game shows a response from another location. Open the native picker to identify the effect; I cannot assume targets or costs.');
+  const single=view.reactions.length===1?view.reactions[0]:null;
+  if(single?.name)return out('check','chain-check',it?'Valuta la risposta di '+single.name:'Review '+single.name+'’s response',it?'L’effetto è mostrato dal gioco. Controlla cosa sta risolvendo la catena e se vale la pena usare questa risorsa ora; non consiglio di attivare o passare alla cieca.':'The effect is displayed by the game. Check what the chain is resolving and whether this resource is worth using now; no blind activation or pass.',single.id);
   return out('check','chain-check',it?'Controlla la catena':'Review the chain',it?'Il gioco mostra effetti attivabili. Prima valuta bersaglio, costo, priorità e ciò a cui rispondi; non suggerisco di negare o passare alla cieca.':'The game shows available effects. Check target, cost, priority and the triggering action; I will not blindly negate or pass.');
  }
+ if(view.returnToSelection)return out('offered','return-selection',it?'Torna alla selezione':'Return to selection',it?'La scelta nativa è stata nascosta. Riaprila per vedere bersagli, materiali o opzioni disponibili.':'The native selection is hidden. Reopen it to see targets, materials or available options.');
+ if(view.confirmLabel)return out('offered','selection-confirm',it?'Selezione confermabile':'Selection can be confirmed',it?'Il gioco abilita il pulsante di conferma. Se hai scelto i materiali/bersagli desiderati, puoi completare la selezione.':'The game enables confirmation. If the intended materials/targets are selected, you can complete your choice.');
  if(t){
   const addOne=/^(add 1 card to your hand|aggiungi 1 carta alla tua mano|aggiungi una carta alla tua mano)$/i.test(t.heading);
   const countOk=!t.pickCount||/^0\s*\/\s*1$/.test(t.pickCount);
   if(addOne&&countOk&&t.targets.length&&context){
-   const ranked=t.targets.map(x=>liveSearchRank(x,view,context)).sort((a,b)=>b.score-a.score||a.id-b.id);
+   if(t.targets.length!==t.visibleTargetCount)return out('check','search-partial',it?'Verifica le carte disponibili':'Review the available cards',it?'Non riconosco tutte le opzioni, quindi non le metto in ordine.':'Some options are unrecognized, so I cannot compare them reliably.');
+   const ranked=[...new Map(t.targets.map(x=>[x.id,liveSearchRank(x,view,context)])).values()].sort((a,b)=>b.score-a.score||a.id-b.id);
    const first=ranked[0],second=ranked[1];
+   if(t.visibleTargetCount===1&&!second)return out('offered','single-search-target',it?'Unico bersaglio mostrato: '+first.name:'Only displayed target: '+first.name,it?'Il gioco mostra un solo bersaglio. Controlla se vuoi proseguire con la ricerca; non è obbligatorio sceglierlo se il gioco permette di rinunciare.':'The game displays one target. Check whether you want to proceed; it is not mandatory if the game permits declining.',first.id);
    if(first.score>=3&&(!second||first.score>second.score))return out('offered','search-target',it?'Valuta '+first.name:'Consider '+first.name,it?'È tra i bersagli mostrati. Priorità stimata con mano attuale, accesso al motore e risorse; non è una combo garantita.':'It is among the displayed targets. Ranked for current hand, engine access and resources; no guaranteed combo.',first.id);
-   return out('check','search-uncertain',it?'Scegli il pezzo che completa la mano':'Choose the missing piece',it?'Più opzioni comparabili; nessuna scelta nettamente verificabile.':'Several comparable options; no clearly superior verified pick.');
+   return out('check','search-uncertain',it?'Scegli il pezzo che completa la mano':'Choose the missing piece',second?(it?'Confronta '+first.name+' e '+second.name+': nessuna priorità netta con la mano visibile.':'Compare '+first.name+' and '+second.name+': no clear priority with the visible hand.'):(it?'Non ho una priorità verificabile per '+first.name+'.':'I cannot establish a clear priority for '+first.name+'.'));
   }
+  if(view.fieldTargetCount>0)return out('offered','highlighted-selection',it?'Scegli una carta evidenziata':'Choose a highlighted card',it?`${view.fieldTargetCount} opzioni evidenziate; verifica materiali e bersagli. Le carte coperte restano sconosciute.`:`${view.fieldTargetCount} highlighted options; verify materials and targets. Face-down cards remain unknown.`);
   return out('check','selection-check',it?'Completa la selezione del gioco':'Complete the game’s selection',t.heading|| (it?'Materiali, costi e bersagli richiedono conferma nativa.':'Materials, costs and targets require native confirmation.'));
  }
- if(view.popChoices.length&&view.inspectedCard){
+ if(!t&&view.fieldTargetCount>0)return out('offered','highlighted-selection',it?'Controlla le carte evidenziate':'Review highlighted cards',it?`${view.fieldTargetCount} opzioni native sul campo/mano. Scegli il bersaglio o materiale desiderato; non assumo quale effetto stia risolvendo.`:`${view.fieldTargetCount} native options on field/hand. Select the intended target/material; the resolving effect is not assumed.`);
+ if(view.fieldSelectedCount>0)return out('check','selection-in-progress',it?'Selezione in corso':'Selection in progress',it?'Completa la selezione corrente nel gioco.':'Finish the current selection in the game.');
+ if(view.popOpen&&view.popChoices.length&&view.inspectedCard){
   const c=view.inspectedCard,act=view.popChoices.find(x=>/^(activate|attiva)(\b|$)/i.test(x)),summon=view.popChoices.find(x=>/^(normal summon|summon|special summon|evoca|evocazione speciale)(\b|$)/i.test(x));
   if(act&&c.card&&liveRole(c,'search')&&!c.negated)return out('offered','open-search-effect',act+' · '+c.name,it?'L’effetto compare tra le opzioni native e la carta ha accesso al mazzo. Verifica il bersaglio e l’eventuale effetto alternativo prima di confermare.':'The effect is a displayed option and this card has search access. Verify target and alternate effects before confirming.',c.id);
   if(summon&&c.card&&view.ownTurn&&liveRole(c,'search'))return out('offered','summon-starter',summon+' · '+c.name,it?'Evocazione mostrata dal gioco; può avviare l’accesso al motore. Controlla se l’effetto si applica al tipo di evocazione scelto.':'Summon displayed by the game; can enable engine access. Check whether the effect applies to this summon type.',c.id);
-  return out('check','native-actions',it?'Opzioni per '+c.name:'Options for '+c.name,view.popChoices.join(' · '));
+  const utility=liveUtility(c,view,context),attack=view.popChoices.find(x=>/^(attack|attacca)(\b|$)/i.test(x)),set=view.popChoices.find(x=>/^(set|posiziona)(\b|$)/i.test(x));
+  if(act&&utility.score>=5&&!c.negated)return out('offered','native-utility-effect',act+' · '+c.name,liveUtilityText(utility.reason,it),c.id);
+  if(summon&&view.ownTurn&&c.card)return out('offered','native-summon',summon+' · '+c.name,(utility.reason?liveUtilityText(utility.reason,it)+' ': '')+(it?'Il gioco mostra questa evocazione; verifica materiali, costi e il piano prima di confermare.':'The game displays this summon; check materials, costs and your plan before confirming.'),c.id);
+  if(attack&&context?.expedition?.goal==='burn')return out('check','burn-action',it?'Evita danni da battaglia':'Avoid battle damage',it?'Attacca solo se puoi rimuovere un mostro senza infliggere danni. Controlla gli effetti perforanti.':'Only attack if you can clear a monster without battle damage. Check piercing effects.');
+  if(attack&&view.ownTurn&&view.phase==='BP'&&c.atk!=null)return out('offered','native-attack',attack+' · '+c.name,it?'Il gioco mostra l’attacco. Controlla il bersaglio, le coperte e le possibili risposte.':'The game displays the attack. Check the target, sets and possible responses.',c.id);
+  if(set&&utility.reason==='trap')return out('offered','native-set',set+' · '+c.name,liveUtilityText('trap',it),c.id);
+  return out('offered','native-actions',it?'Opzioni disponibili per '+c.name:'Available options for '+c.name,view.popChoices.join(' · ')+(it?' · Il gioco le mostra, ma non ho evidenza per preferirne una.':' · The game offers these, but I do not have evidence to prefer one.'),c.id);
  }
+ if(view.popOpen&&view.popChoices.length)return out('offered','native-menu-unattributed',it?'Menu azioni disponibile':'Action menu available',view.popChoices.join(' · ')+(it?' · Non posso associare con certezza queste opzioni a una carta.':' · I cannot reliably associate these options with a card.'));
+ if(view.popOpen&&!view.popChoices.length)return out('check','native-action-blocked',it?'Azione non disponibile':'Action unavailable',view.blockedReason||(it?'Il menu non mostra azioni abilitate. Controlla il motivo indicato dal gioco oppure prova una carta diversa.':'The menu has no enabled actions. Review the game’s reason or inspect another card.'));
  if(!view.ownTurn)return out('check','waiting',it?'Turno avversario o risoluzione':'Opponent turn or resolution',it?'Conserva risorse e aspetta una finestra di risposta visibile.':'Preserve resources and wait for a visible response window.');
  if(/^BP$/i.test(view.phase)){
-  const ready=own.filter(c=>c.canAttack&&c.atk!=null&&!c.defense).sort((a,b)=>b.atk-a.atk);
-  if(ready.length&&view.enemyMonsters===0)return out('offered','attack-open-field',it?'Valuta attacco con '+ready[0].name:'Consider attack with '+ready[0].name,it?'Indicatore nativo di attacco disponibile, nessun mostro avversario visibile. Verifica il bersaglio diretto e le coperte; niente lethal garantito.':'Native attack indicator, no opposing monster visible. Verify direct target and set cards; no guaranteed lethal.',ready[0].id);
-  if(ready.length){const target=view.enemy.filter(c=>c.location==='monster'&&c.faceUp&&(c.defense?c.def:c.atk)!=null).sort((a,b)=>(a.defense?a.def:a.atk)-(b.defense?b.def:b.atk))[0];if(target&&ready[0].atk>(target.defense?target.def:target.atk))return out('conditional','battle-favorable-stat',it?'Valuta '+ready[0].name+' contro '+target.name:'Consider '+ready[0].name+' against '+target.name,it?'I valori visibili sono favorevoli. Protezioni, bersagli legali e risposte restano da verificare.':'Visible stats favor it. Protection, legal targets and responses still need verification.',ready[0].id);}
+  const battle=combatHint(view,context,it,out);if(battle)return battle;
  }
  if(view.relics.some(r=>r.usable)){const r=view.relics.find(x=>x.usable);return out('offered','relic-ready',it?'Valuta reliquia disponibile':'Consider available relic',r.label);}
- if(/^MP[12]$/i.test(view.phase)&&view.piles?.extra?.ready)return out('offered','extra-ready',it?'Apri l’Extra Deck: evocazione disponibile':'Open Extra Deck: summon available',it?'Il gioco mostra l’indicatore nativo di evocazione. Controlla la lista dei mostri e i materiali prima di scegliere; non posso conoscere il bersaglio prima che lo mostri.':'The game shows its native summon indicator. Check the displayed monsters and materials before choosing; the target is unknown until shown.');
+ if(context?.expedition?.goal!=='noextra'&&/^MP[12]$/i.test(view.phase)&&view.piles?.extra?.ready)return out('offered','extra-ready',it?'Apri l’Extra Deck: evocazione disponibile':'Open Extra Deck: summon available',it?'Il gioco mostra l’indicatore nativo di evocazione. Controlla la lista dei mostri e i materiali prima di scegliere; non posso conoscere il bersaglio prima che lo mostri.':'The game shows its native summon indicator. Check the displayed monsters and materials before choosing; the target is unknown until shown.');
  if(/^MP[12]$/i.test(view.phase)&&view.piles?.grave?.ready)return out('offered','grave-ready',it?'Controlla il Cimitero: azione disponibile':'Check Graveyard: action available',it?'Indicatore nativo di effetto o evocazione disponibile. Verifica la carta e il costo.':'Native indicator of an available effect or summon. Verify the card and cost.');
  if(/^MP[12]$/i.test(view.phase)){
   const skull=view.hand.find(c=>c.card&&c.id===51435705);
   if(skull&&own.some(c=>liveFamily(c,'Chronomaly')))return out('conditional','chronomaly-skull',it?'Controlla le azioni di Chronomaly Crystal Skull':'Check Chronomaly Crystal Skull’s actions',it?'Controlli una Chronomaly: il suo effetto di ricerca può completare la mano, se il costo e il once-per-turn sono disponibili. Apri le azioni native.':'You control a Chronomaly: its search can complete your hand, if cost and once-per-turn allow it. Open the native actions.',skull.id);
   const bones=view.hand.find(c=>c.card&&c.id===15941690);
   if(bones&&view.ownMonsterCount===0&&view.enemyMonsters>0)return out('conditional','chronomaly-bones',it?'Controlla Chronomaly Crystal Bones':'Check Chronomaly Crystal Bones',it?'Campo proprio senza mostri visibili e mostro avversario: possibile estensione senza consumare la Normal. Verifica il gioco.':'No visible own monster and an opponent monster: possible extension without using the Normal Summon. Verify in game.',bones.id);
-  const starters=view.hand.filter(c=>c.card&&!c.negated&&liveRole(c,'search')&&((liveCardType(c)&1)!==0||liveRole(c,'extend')));
+  const bodyValue=c=>{
+    if(c.utility.reason!=='body')return 0;
+    const evidence=context?.relics?.flatMap(r=>relicMatches(c.card,r,context).hits)||[];
+    const stats=fieldStats(c.card,evidence);
+    return stats.atk+Math.max(0,stats.def-stats.atk)*.25;
+  };
+  const candidates=view.hand.filter(c=>c.card&&!c.negated&&!goalConflict(context,c.id))
+    .map(c=>({...c,utility:liveUtility(c,view,context)}))
+    .sort((a,b)=>(b.utility.score+goalPriority(context,b.id))-(a.utility.score+goalPriority(context,a.id))||bodyValue(b)-bodyValue(a)||a.id-b.id);
+  const primary=candidates[0];
+  if(primary?.utility.score>=9&&primary.utility.reason!=='draw')return out('conditional','board-priority',(it?'Controlla ':'Check ')+primary.name,liveUtilityText(primary.utility.reason,it)+(it?' Apri le azioni per verificare costi e disponibilità.':' Open actions to verify availability and costs.'),primary.id);
+  const objective=candidates.find(c=>goalPriority(context,c.id)>0);
+  if(objective&&['burn','deckout'].includes(context.expedition?.goal))return out('conditional','goal-inspect',(it?'Controlla ':'Check ')+objective.name,
+    'Expedition · '+EXPEDITION_GOALS[context.expedition.goal][it?0:1]+(it?'. Verifica costi, tempi e bersagli dal menu.':'. Check timing, costs and targets in the menu.'),objective.id);
+  const starters=candidates.filter(c=>c.utility.reason==='access'&&liveRole(c,'search')&&((liveCardType(c)&1)!==0||liveRole(c,'extend')));
   if(starters.length)return out('conditional','starter-inspect',it?'Controlla le azioni di '+starters[0].name:'Check '+starters[0].name+'’s actions',it?'È un punto di accesso nella mano. Apri il menu nativo per sapere se è attivabile ora. Non assumo Normal Summon libera o assenza di lock.':'This is an access piece in hand. Open its native menu to see what is available; no assumption about Normal Summon or locks.',starters[0].id);
-  if(rootlessExtra(view))return out('check','extra-review',it?'Controlla l’Extra Deck':'Check the Extra Deck',it?'Verifica le evocazioni offerte dall’interfaccia e mantieni una risorsa per il seguito.':'Check summons offered by the interface and retain a follow-up resource.');
+  const inspect=candidates.find(c=>c.utility.score>0);
+  if(inspect)return out('conditional','utility-inspect',it?'Controlla le azioni di '+inspect.name:'Check '+inspect.name+'’s actions',liveUtilityText(inspect.utility.reason,it)+(it?' Apri il menu nativo: la disponibilità non è ancora verificata.':' Open the native menu: availability is not yet verified.'),inspect.id);
+  if(context?.expedition?.goal!=='noextra'&&rootlessExtra(view))return out('check','extra-review',it?'Controlla l’Extra Deck':'Check the Extra Deck',it?'Verifica le evocazioni offerte dall’interfaccia e mantieni una risorsa per il seguito.':'Check summons offered by the interface and retain a follow-up resource.');
  }
- return out('check','no-confirmed-action',it?'Nessuna mossa verificabile':'No verifiable move',it?'Seleziona una carta o apri una scelta nativa, poi aggiorna.':'Select a card or open a native choice, then refresh.');
+ const next=(view.phaseButtons||[]).find(x=>x.phase==='BP'&&view.ownMonsterCount>0&&context?.expedition?.goal!=='burn')||(view.phaseButtons||[]).find(x=>['MP2','EP'].includes(x.phase));
+ if(next)return out('offered','phase-option',it?'Fase disponibile: '+next.label:'Available phase: '+next.label,it?'Il gioco consente di proseguire. Prima controlla le azioni ancora utili in mano e campo; non è un consiglio automatico di terminare il turno.':'The game allows proceeding. First inspect useful actions still available in hand/field; this is not an instruction to automatically end the turn.');
+ return out('check','no-confirmed-action',it?'Apri le azioni di una carta':'Open a card’s actions',it?'Non vedo una scelta legale ancora: tocca una carta per aprire il menu nativo e aggiorna Coach. Non occorre un modello AI.':'No legal choice is visible yet: tap a card to open its native menu and refresh Coach. No AI model is required.');
 }
 function rootlessExtra(view){return liveOwnMonsters(view).length>=2;}
 function liveDeckSignature(context){if(!context)return null;return JSON.stringify([context.characterIndex,context.variant,[...(context.deckIds||[])].sort((a,b)=>a-b),context.relics.map(r=>r.key).sort()]);}
@@ -2838,11 +4662,12 @@ function liveFeedbackSummary(session,context){
  const signature=liveDeckSignature(context),rows=(session.liveNotes||[]).filter(r=>r.deckSignature===signature&&r.runRef===context?.runRef);
  return {total:rows.length,useful:rows.filter(r=>r.feedback==='helpful').length,notUseful:rows.filter(r=>r.feedback==='not-helpful').length,followed:rows.filter(r=>r.uiChoice!==null).length,historical:(session.liveNotes||[]).length-rows.length};
 }
-function liveFeedbackExport(session,context,all=false){
+const safeExportVersion=x=>typeof x==='string'&&/^\d{1,3}\.\d{1,3}\.\d{1,4}$/.test(x)?x:'unknown';
+function liveFeedbackExport(session,context,all=false,includeContext=false){
  const signature=liveDeckSignature(context),currentRows=(session.liveNotes||[]).filter(r=>r.deckSignature===signature&&r.runRef===context?.runRef);
  const rows=all?(session.liveNotes||[]):currentRows,groups=new Map();
- for(const row of rows){if(!groups.has(row.deckSignature)){let data=null;try{data=JSON.parse(row.deckSignature);}catch{}groups.set(row.deckSignature,{group:groups.size,characterIndex:data?.[0]??null,variant:data?.[1]??null,deck:data?.[2]||[],heldRelics:data?.[3]||[]});}}
- return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.3.0',buildFlag:'release.1.3.0',kind:'live-hint-feedback',evidenceKind:'user-feedback-on-advice',competitiveEligible:false,context:{deck:context?.deckIds||[],version:context?.gameVersion||'unknown',heldRelics:context?.relics?.map(x=>x.key)||[]},deckGroups:[...groups.values()],records:rows.map(({turn,phase,rule,kind,cardId,feedback,uiChoice,deckSignature,runRef})=>({turn,phase,rule,kind,cardId,feedback,uiChoice,deckGroup:groups.get(deckSignature)?.group??null,sameCurrentRunAndDeck:deckSignature===signature&&runRef===context?.runRef,evidenceKind:'user-feedback-on-advice',causal:false})),limitations:['Only explicit hint feedback and subsequent visible native UI clicks; no execution, outcome, resolution or pilot error inferred. No hidden zones, run identifier or raw responses.']};
+ for(const row of rows){if(!groups.has(row.deckSignature)){let data=null;try{data=JSON.parse(row.deckSignature);}catch{}groups.set(row.deckSignature,{group:groups.size,...(includeContext===true?{characterIndex:data?.[0]??null,variant:data?.[1]??null,deck:data?.[2]||[],heldRelics:data?.[3]||[]}:{})});}}
+ return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.4.0',buildFlag:CODEX_BUILD_FLAG,kind:'live-hint-feedback',evidenceKind:'user-feedback-on-advice',competitiveEligible:false,context:{version:safeExportVersion(context?.gameVersion),...(includeContext===true?{deck:context?.deckIds||[],heldRelics:context?.relics?.map(x=>x.key)||[]}: {})},deckGroups:[...groups.values()],records:rows.map(({turn,phase,rule,kind,cardId,feedback,uiChoice,deckSignature,runRef})=>({turn,phase,rule,kind,cardId,feedback,uiChoice,deckGroup:groups.get(deckSignature)?.group??null,sameCurrentRunAndDeck:deckSignature===signature&&runRef===context?.runRef,evidenceKind:'user-feedback-on-advice',causal:false})),limitations:['Only explicit hint feedback and subsequent visible native UI clicks; no execution, outcome, resolution or pilot error inferred. No hidden zones, run identifier or raw responses. Current and historical deck, relic and character context are omitted unless explicitly selected.']};
 }
 function installLiveCoach(api,getContext,session,doc=document){
  if(api.options?.live_coach===false||typeof MutationObserver==='undefined'||typeof api.screen!=='function'||typeof api.state!=='function'||!doc.body)return null;
@@ -2852,43 +4677,99 @@ function installLiveCoach(api,getContext,session,doc=document){
  const textNode=(tag,cls,text)=>{const e=doc.createElement(tag);e.className=cls||'';e.textContent=text;return e;};
  const uiButton=(text,action,cls='dc-live-btn')=>{const e=textNode('button',cls,text);e.type='button';e.addEventListener('pointerdown',ev=>ev.stopPropagation());e.addEventListener('click',ev=>{ev.stopPropagation();action();});return e;};
  function remove(){button?.remove();panel?.remove();button=panel=null;opened=false;lastFingerprint=lastRow=null;activeScope=null;}
- function close(){panel?.remove();panel=null;opened=false;lastFingerprint=lastRow=null;button?.setAttribute('aria-expanded','false');}
+ function close(){
+  const restore=Boolean(panel?.contains(doc.activeElement)||panel===doc.activeElement);
+  panel?.remove();panel=null;opened=false;lastFingerprint=lastRow=null;button?.setAttribute('aria-expanded','false');
+  if(restore)button?.focus({preventScroll:true});
+ }
+ function escapeCoach(event){
+  if(event.defaultPrevented||event.key!=='Escape'||!opened||!panel||panel.hidden||doc.querySelector('dialog[open]:not(.dc-live-panel)'))return;
+  if(doc.activeElement!==button&&!panel.contains(doc.activeElement))return;
+  event.preventDefault();event.stopPropagation();close();
+ }
+ // Anchor to the inspection area when the game places it above or beside
+ // the playmat. A collapsed hint must leave the hand and phase rail visible.
+ function dockCoach(root){
+  if(!panel)return;
+  const mat=root.querySelector('.mat')?.getBoundingClientRect?.(),space=root.querySelector('.inspection')?.getBoundingClientRect?.();
+  let dock='',height='',width='';
+  const dockMinWidth=(doc.defaultView?.innerHeight||Infinity)<500?166:230;
+  if(mat&&space&&space.width>=dockMinWidth&&space.height>110){
+   if(space.bottom<=mat.top+2){
+    dock='top';height=Math.floor(Math.min(space.height-12,mat.top-14))+'px';
+    width=Math.min(375,Math.floor(space.width-12))+'px';
+   }else if(space.right<=mat.left+2){
+    dock='left';width=Math.floor(space.width-12)+'px';
+    height=Math.floor(space.height-16)+'px';
+   }
+  }
+  if(panel.dataset.dcDock!==dock)panel.dataset.dcDock=dock;
+  const edge=dock==='top'?Math.max(0,Math.ceil(doc.defaultView.innerHeight-space.bottom+5))+'px':'';
+  if(panel.style.getPropertyValue('--dock-bottom')!==edge)panel.style.setProperty('--dock-bottom',edge);
+  if(panel.style.getPropertyValue('--dock-h')!==height)panel.style.setProperty('--dock-h',height);
+  if(panel.style.getPropertyValue('--dock-w')!==width)panel.style.setProperty('--dock-w',width);
+ }
  function draw(force=false,record=false){
   const current=liveCampaign(api,doc);if(!current||current.scope!==activeScope){remove();return;}
   if(!opened||!panel)return;
+  dockCoach(current.root);
   // No native screen data while an unrelated modal is open.
   if(doc.querySelector('dialog[open]:not(.dc-live-panel)')){panel.hidden=true;return;}panel.hidden=false;
-  const ctx=getContext(),v=readLiveDuel(current.root,ctx,doc),h=liveHint(v,ctx,locale());
-  const fingerprint=JSON.stringify([v.turn,v.phase,v.hp,v.hand.map(x=>[x.id,x.reactions]),v.own.map(x=>[x.id,x.atk,x.def,x.canAttack,x.reactions]),v.enemy.map(x=>[x.id,x.atk,x.def]),v.ownMonsterCount,v.enemyHidden,v.enemyMonsters,v.enemyBackRow,v.piles,v.relics.map(x=>[x.id,x.usable,x.used,x.negated]),v.curses,v.prompt?.heading,v.prompt?.pickCount,v.prompt?.targets.map(x=>x.id),v.popChoices,v.reactionPicker,h.rule,h.cardId]);
-  if(!force&&fingerprint===lastFingerprint)return;lastFingerprint=fingerprint;
+  const ctx=getContext(),v=readLiveDuel(current.root,ctx,doc),h=coachConnectedHint(v,ctx,locale(),session.learn,learnCurrent(ctx,api.state()?.run,api));
+  const fingerprint=JSON.stringify([v.turn,v.phase,v.hp,v.hand.map(x=>[x.id,x.reactions]),v.own.map(x=>[x.id,x.atk,x.def,x.canAttack,x.reactions]),v.enemy.map(x=>[x.id,x.atk,x.def]),v.ownMonsterCount,v.enemyHidden,v.enemyMonsters,v.enemyBackRow,v.piles,v.relics.map(x=>[x.id,x.usable,x.used,x.negated]),v.curses,v.prompt?.heading,v.prompt?.pickCount,v.prompt?.targets.map(x=>x.id),v.popChoices,v.popOpen,v.blockedReason,v.reactionPicker,v.otherReactions,v.fieldTargetCount,v.fieldSelectedCount,v.confirmLabel,v.returnToSelection,v.phaseChoices,v.ownTurn,v.enemyTurn,v.own.map(x=>[x.faceUp,x.defense,x.negated]),v.enemy.map(x=>[x.faceUp,x.defense,x.negated]),h.rule,h.cardId,h.title,h.reason,h.learnText]);
+  if(!force&&fingerprint===lastFingerprint)return;
+  const openDetails=[...panel.querySelectorAll('details')].filter(d=>d.open).map(d=>d.dataset.section);
+  const scrollTop=panel.scrollTop;
+  const active=doc.activeElement;
+  const ownedFocus=active&&active!==panel&&panel.contains(active);
+  const oldControls=[...panel.querySelectorAll('button,summary')];
+  const focusIndex=ownedFocus?oldControls.indexOf(active):-1;
+  const focusLabel=focusIndex>=0?(active.getAttribute('aria-label')||active.textContent):null;
+  lastFingerprint=fingerprint;
   const language=l();panel.replaceChildren();
-  const top=textNode('header','dc-live-header',language.title),x=uiButton('×',close);x.setAttribute('aria-label',language.close);top.append(x);panel.append(top);
+  const top=textNode('header','dc-live-header',panel.dataset.dcDock==='left'&&(doc.defaultView?.innerHeight||Infinity)<500?'Coach':language.title),x=uiButton('×',close);x.setAttribute('aria-label',language.close);const mini=uiButton(panel.classList.contains('dc-mini')?'▾':'▴',()=>{panel.classList.toggle('dc-mini');syncMini();});
+  const syncMini=()=>{const small=panel.classList.contains('dc-mini');mini.textContent=small?'▾':'▴';mini.setAttribute('aria-expanded',String(!small));mini.setAttribute('aria-label',locale()==='it'?(small?'Espandi':'Riduci'):(small?'Expand':'Minimize'));};
+  syncMini();top.append(mini,x);panel.append(top);
   const subtitle=textNode('p','dc-live-muted',`T${v.turn??'?'} · ${v.phase} · ${v.hp.own??'?'} / ${v.hp.enemy??'?'} LP`);panel.append(subtitle);
   const box=textNode('div','dc-live-hint '+h.kind,'');
-  box.append(textNode('small','dc-live-level',language[h.kind]),textNode('strong','',h.title),textNode('p','',h.reason));panel.append(box);
+  const heading=textNode('strong','','');
+  // Give the game's text localizer an isolated card name instead of embedding it in a sentence.
+  const named=h.cardId&&ctx?.index?.get(h.cardId)?.name;
+  if(named&&h.title.includes(named)){
+   const at=h.title.indexOf(named);heading.append(h.title.slice(0,at),textNode('span','dc-live-card-name',named),h.title.slice(at+named.length));
+  }else heading.textContent=h.title;
+  box.setAttribute('aria-live','polite');box.append(textNode('small','dc-live-level',language[h.kind]),heading,textNode('p','',h.reason));if(h.learnText)box.append(textNode('p','dc-live-learn-note',h.learnText));panel.append(box);
   const options=[...v.popChoices,...v.reactionPicker,...v.reactions.map(x=>x.label),...v.phaseChoices].filter(Boolean).slice(0,9);
-  if(options.length){const d=textNode('details','dc-live-details','');d.append(textNode('summary','',language.options),textNode('p','',options.join(' · ')));panel.append(d);}
-  const board=textNode('details','dc-live-details','');board.append(textNode('summary','',language.field+' · '+language.hand),textNode('p','',language.hand+': '+(v.hand.map(x=>x.name).join(' · ')||language.noCards)),textNode('p','',language.field+': '+(v.own.map(x=>x.name).join(' · ')||language.noCards)),textNode('p','',language.enemy+': '+v.enemy.map(x=>x.name).join(' · ')+(v.enemyHidden?' · '+v.enemyHidden+' '+language.faceDown:'')),textNode('p','',language.relics+': '+v.relics.map(x=>x.label).join(' · ')),textNode('p','',`Extra: ${v.piles.extra?.count??'?'} · GY: ${v.piles.grave?.count??'?'} · Banished: ${v.piles.banished?.count??'?'}`));panel.append(board);
+  if(options.length){const d=textNode('details','dc-live-details','');d.dataset.section='options';d.append(textNode('summary','',language.options),textNode('p','',options.join(' · ')));panel.append(d);}
+  const board=textNode('details','dc-live-details','');board.dataset.section='board';board.append(textNode('summary','',language.field+' · '+language.hand),textNode('p','',language.hand+': '+(v.hand.map(x=>x.name).join(' · ')||language.noCards)),textNode('p','',language.field+': '+(v.own.map(x=>x.name).join(' · ')||language.noCards)),textNode('p','',language.enemy+': '+v.enemy.map(x=>x.name).join(' · ')+(v.enemyHidden?' · '+v.enemyHidden+' '+language.faceDown:'')),textNode('p','',language.relics+': '+v.relics.map(x=>x.label).join(' · ')),textNode('p','',`Extra: ${v.piles.extra?.count??'?'} · GY: ${v.piles.grave?.count??'?'} · Banished: ${v.piles.banished?.count??'?'}`));panel.append(board);
   // Only an explicit Hint/Refresh records an advisory episode; background
   // state refresh is not a decision, and cannot be called a chosen action.
   lastRow=record?liveObserve(session,current,v,h,ctx):null;
   const controls=textNode('div','dc-live-controls','');controls.append(uiButton(language.refresh,()=>draw(true,true)));
   if(lastRow){const row=lastRow;for(const [value,name] of [['helpful',language.useful],['not-helpful',language.notUseful]]){const b=uiButton(name,()=>{row.feedback=value;status.textContent=language.recorded;for(const k of controls.querySelectorAll('[data-dc-feedback]'))k.setAttribute('aria-pressed',String(k.getAttribute('data-dc-feedback')===value));});b.setAttribute('data-dc-feedback',value);b.setAttribute('aria-pressed',String(row.feedback===value));controls.append(b);}}
-  const status=textNode('p','dc-live-muted',lastRow?.feedback?language.recorded:'');status.setAttribute('role','status');panel.append(controls,status,textNode('p','dc-live-muted',language.note),textNode('p','dc-live-muted',language.disclaimer));
+  const status=textNode('p','dc-live-muted',lastRow?.feedback?language.recorded:'');status.setAttribute('role','status');const notes=textNode('details','dc-live-details','');notes.dataset.section='notes';
+  notes.append(textNode('summary','',locale()==='it'?'Limiti del Coach':'Coach limits'),textNode('p','dc-live-muted',language.note),textNode('p','dc-live-muted',language.disclaimer));
+  panel.append(controls,status,notes);for(const d of panel.querySelectorAll('details'))d.open=openDetails.includes(d.dataset.section);
+  panel.scrollTop=scrollTop;
+  if(focusIndex>=0){
+   const controls=[...panel.querySelectorAll('button,summary')];
+   const replacement=controls.find(control=>(control.getAttribute('aria-label')||control.textContent)===focusLabel);
+   (replacement||panel).focus({preventScroll:true});
+  }
  }
  function sync(){
   scheduled=false;const current=liveCampaign(api,doc);
   if(!current){if(button||panel)remove();return;}
   if(activeScope!==current.scope){remove();activeScope=current.scope;}
   const tools=current.root.querySelector('.duel-tools-right');
-  if(!button?.isConnected||button.parentElement!==tools){button?.remove();button=uiButton(l().coach,()=>{if(opened){close();return;}opened=true;panel=doc.createElement('aside');panel.className='dc-live-panel';panel.setAttribute('aria-label',l().title);doc.body.append(panel);button.setAttribute('aria-expanded','true');draw(true,true);},'dc-live-toggle');button.setAttribute('aria-expanded',String(opened));button.setAttribute('aria-label',l().title);button.title=l().title;tools.prepend(button);}
+  if(!button?.isConnected||button.parentElement!==tools){button?.remove();button=uiButton(l().coach,()=>{if(opened){close();return;}opened=true;panel=doc.createElement('aside');panel.className='dc-live-panel';if(doc.defaultView?.matchMedia?.('(max-width: 600px), (max-height: 500px)').matches)panel.classList.add('dc-mini');panel.setAttribute('aria-label',l().title);panel.tabIndex=-1;doc.body.append(panel);button.setAttribute('aria-expanded','true');draw(true,true);if(panel&&!panel.hidden)panel.focus({preventScroll:true});},'dc-live-toggle');button.setAttribute('aria-expanded',String(opened));button.setAttribute('aria-label',l().title);button.title=l().title;tools.prepend(button);}
   if(opened)draw();
  }
  function observeNativeClick(event){
   if(!opened||!lastRow||lastRow.uiChoice)return;
   const target=event.target?.closest?.('button');if(!target||target.closest('.dc-live-panel,.dc-live-toggle')||!liveEnabled(target))return;
   const current=liveCampaign(api,doc);if(!current||current.scope!==activeScope)return;
-  const ctx=getContext(),v=readLiveDuel(current.root,ctx,doc),h=liveHint(v,ctx,locale());
+  const ctx=getContext(),v=readLiveDuel(current.root,ctx,doc),h=coachConnectedHint(v,ctx,locale(),session.learn,learnCurrent(ctx,api.state()?.run,api));
   if(v.turn!==lastRow.turn||v.phase!==lastRow.phase||h.rule!==lastRow.rule||h.cardId!==lastRow.cardId)return;
   let choice=null;
   if(current.root.contains(target)&&target.matches('button.cardbtn[data-target][data-preview]')){
@@ -2901,11 +4782,13 @@ function installLiveCoach(api,getContext,session,doc=document){
   if(choice)lastRow.uiChoice={...choice,evidenceKind:'visible-native-ui-click',resolutionKnown:false};
  }
  doc.addEventListener('click',observeNativeClick,true);
+ doc.addEventListener('keydown',escapeCoach,true);
  const queue=()=>{if(scheduled)return;scheduled=true;setTimeout(sync,80);};
+ doc.defaultView?.addEventListener?.('resize',queue);
  observer=new MutationObserver(records=>{if(records.every(r=>r.target===panel||r.target===button||r.target?.closest?.('.dc-live-panel,.dc-live-toggle')))return;if(!opened&&records.every(r=>r.type!=='childList'||!r.target?.matches?.('#app,.duel,.duel-main,.duel-tools-right')&&!Array.from(r.addedNodes||[]).some(n=>n.matches?.('#app,.duel,.duel-tools-right'))&&!Array.from(r.removedNodes||[]).some(n=>n===button||n.matches?.('.duel,.duel-tools-right'))))return;queue();});
- observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','disabled','hidden','data-code','data-frame','aria-label','data-reaction-forced'],characterData:true});
+ observer.observe(doc.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','disabled','hidden','open','data-code','data-frame','aria-label','data-reaction-forced'],characterData:true});
  queue();
- return {dispose(){observer.disconnect();doc.removeEventListener('click',observeNativeClick,true);remove();},sync};
+ return {dispose(){observer.disconnect();doc.defaultView?.removeEventListener?.('resize',queue);doc.removeEventListener('click',observeNativeClick,true);doc.removeEventListener('keydown',escapeCoach,true);remove();},sync};
 }
 
 /* One workspace, separate engines. No live engine hooks: the Coach cards are
@@ -2930,6 +4813,7 @@ function renderCodexLab(root,getContext,session,initial='builder',api=null){
   const c=getContext();
   if(active==='builder'){
    body.append(el('h3','',l.deck));if(!c){body.append(el('p','dc-small',l.noRun));return;}
+   if(session.learn?.records?.length){const note=el('p','dc-small',it?'Learn: '+session.learn.records.length+' evidenze locali. Apri Analizza per confronti, preferenze e provenienza.':'Learn: '+session.learn.records.length+' local evidence records. Open Review for comparisons, preferences and provenance.');body.append(note,labButton(it?'Apri Learn':'Open Learn',()=>{session.learnOpen=true;setTab('review');}));}
    if(session.imported?.kind==='chronicles-observations'){const r=reviewObservations(session.imported,c);body.append(el('p','dc-lab-note',r.checks.length?l.checks+': '+r.checks.map(x=>x.kind==='check-opening-access'?l.opening:x.kind==='check-pressure-and-restart'?l.pressure:l.interaction).join(' '):l.noChecks));}
    const feedback=liveFeedbackSummary(session,c);if(feedback.total)body.append(el('p','dc-lab-note',it?feedback.total+' suggerimenti di duello consultati per questo mazzo. Apri Analizza per il feedback.':feedback.total+' duel hints viewed for this deck. Open Review for feedback.'));body.append(el('p','dc-small',l.static));for(const part of [liveGuidePanel(c),evolutionPanel(c),balancePanel(c)])if(part)body.append(part);
   }else if(active==='coach'){
@@ -2940,6 +4824,7 @@ function renderCodexLab(root,getContext,session,initial='builder',api=null){
    body.append(choices,labButton(l.hint,()=>{feedback.textContent=lesson.result[lang];}),feedback,labButton(l.next,()=>{session.lesson=(session.lesson+1)%COACH_LESSONS.length;draw();}),el('p','dc-small',l.verified),el('p','dc-small',l.onlyPractice));
   }else{
    body.append(el('p','dc-small',l.reviewIntro));
+   if(session.learn)learnUI(body,session,getContext,api,draw);
    const row=el('div','dc-lab-import'),input=el('input');input.type='file';input.accept='.ygoreplay,.json,application/json';
 
    const status=el('p','dc-small');status.setAttribute('role','status');
@@ -2955,7 +4840,7 @@ function renderCodexLab(root,getContext,session,initial='builder',api=null){
    });row.append(sync);}
    body.append(row,status);
    const feedback=liveFeedbackSummary(session,c);
-   if(feedback.total){body.append(el('h3','',it?'Coach · feedback del mazzo attuale':'Coach · current deck feedback'),el('p','dc-lab-note',it?feedback.total+' consigli consultati · '+feedback.useful+' utili · '+feedback.notUseful+' non utili · '+feedback.followed+' click nativi osservati. Non sono risoluzioni verificate.':feedback.total+' hints viewed · '+feedback.useful+' helpful · '+feedback.notUseful+' not helpful · '+feedback.followed+' observed native clicks. No verified resolutions.'));const a=el('textarea','dc-lab-export');a.readOnly=true;a.hidden=true;body.append(labButton(it?'Esporta feedback Coach':'Export Coach feedback',()=>{a.value=JSON.stringify(liveFeedbackExport(session,getContext()),null,2);a.hidden=false;a.focus();a.select?.();}),a);}
+   if(feedback.total){body.append(el('h3','',it?'Coach · feedback del mazzo attuale':'Coach · current deck feedback'),el('p','dc-lab-note',it?feedback.total+' consigli consultati · '+feedback.useful+' utili · '+feedback.notUseful+' non utili · '+feedback.followed+' click nativi osservati. Non sono risoluzioni verificate.':feedback.total+' hints viewed · '+feedback.useful+' helpful · '+feedback.notUseful+' not helpful · '+feedback.followed+' observed native clicks. No verified resolutions.'));const a=el('textarea','dc-lab-export');a.readOnly=true;a.hidden=true;const details=el('label','dc-small'),include=el('input');include.type='checkbox';details.append(include,document.createTextNode(it?' Includi contesto (mazzi, personaggio e reliquie)':' Include context (decks, character and relics)'));body.append(el('p','dc-small',it?'Il JSON contiene le carte dei consigli, le scelte visibili e il tuo feedback. Non include mazzi o reliquie salvo richiesta esplicita.':'The JSON contains hint cards, visible choices and your feedback. Decks and relics are omitted unless explicitly selected.'),details,labButton(it?'Esporta feedback Coach':'Export Coach feedback',()=>{a.value=JSON.stringify(liveFeedbackExport(session,getContext(),false,include.checked),null,2);a.hidden=false;a.focus();a.select?.();}),a);}
    if(feedback.historical){
     body.append(el('p','dc-small',feedback.historical+(it?' consigli di altri contesti in questa sessione, separati dal mazzo attuale.':' hints in other contexts this session, separated from the current deck.')));
     const archive=el('textarea','dc-lab-export');archive.readOnly=true;archive.hidden=true;body.append(labButton(it?'Esporta tutta la sessione Coach':'Export entire Coach session',()=>{archive.value=JSON.stringify(liveFeedbackExport(session,getContext(),true),null,2);archive.hidden=false;archive.focus();archive.select?.();}),archive);
@@ -2995,60 +4880,1074 @@ function renderCodexLab(root,getContext,session,initial='builder',api=null){
 }
 function reviewSameForUi(a,b){return JSON.stringify([...a].sort((x,y)=>x-y))===JSON.stringify([...b].sort((x,y)=>x-y));}
 
-/* Illustrated release notes. The native Mod Manager escapes changelog text, so this is
- * an optional read-only Codex dialog reached from the deckbuilder and shop. */
+/* Home-only illustrated notes. The native Mod Manager shows escaped text once after an update. */
 const CODEX_NEWS='duelist-codex:open-news:v1';
-const RELEASE_ART={
- hero:'assets/news/release-13-public-hero.png',
- graph:'assets/news/release-20-builder.png',
- packages:'assets/news/release-21-live.png',
- forge:'assets/news/release-20-review.png'
-};
+const RELEASE_ART={news:'assets/news/release-140-overview.png',graph:'assets/news/release-140-builder.png',relics:'assets/news/release-140-relics.png',review:'assets/news/release-140-review.png'};
 function releaseNotesPanel(asset){
  const it=locale()==='it',root=el('section','dc-release-notes');
  const artwork=(key,alt,cls)=>{const img=el('img',cls);img.alt=alt;img.loading='lazy';img.src=asset(RELEASE_ART[key]);return img;};
- root.append(artwork('hero',it?'Duelist Codex 1.3 — costruisci, gioca, impara':'Duelist Codex 1.3 — build, play, learn','dc-release-cover'));
- root.append(el('h2','dc-release-title',it?'Un laboratorio, tre motori.':'One lab, three engines.'),el('p','dc-small','Version 1.3.0 · 29 Dec 2026'));
- root.append(el('p','dc-small',it?'Accedi dal menu principale, dallo shop o dal deckbuilding.':'Open from the main menu, shop or deck builder.'));
+ const title=el('header','dc-news-heading');
+ title.append(artwork('news',it?'Guida visiva Codex':'Codex visual guide','dc-news-icon'),el('h2','dc-release-title',it?'Novità Codex':'Codex updates'),el('span','dc-small','1.4.0 · 30.12.2026'));root.append(title);
+ const intro=el('div','dc-release-example');intro.append(el('strong','',it?'Ogni carta ha uno scopo':'Every card has a purpose'),el('p','',it?'Main ed Extra hanno una guida indipendente. Ogni carta caricata ha una scheda semantica locale: Codex distingue effetti riconosciuti, requisiti incerti e riferimenti strutturali prima di proporre uno scambio.':'Main and Extra have independent guidance. Each loaded card has a local semantic record: Codex distinguishes recognized effects, unresolved requirements and structural references before proposing a change.'));root.append(intro);
  const grid=el('div','dc-release-grid');
  const items=it?[
-  ['graph','01 · Costruisci','La guida si aggiorna mentre componi il mazzo, propone quantità, materiali raggiungibili e sostituzioni. La strategia completa sperimentale confronta motori compatibili.'],
-  ['packages','02 · Allenati','Pulsante Coach nel duello in solitaria: lettura dello stato visibile, opzioni native e suggerimenti su richiesta. Sei scenari di allenamento restano nel Lab.'],
-  ['forge','03 · Analizza','Importa replay o cronologie Run Chronicles e rivedi il feedback Coach. Distingue consigli, click osservati e risoluzioni sconosciute.']
+  ['graph','01 · Costruisci','Confronta il mazzo prima e dopo uno scambio: collegamenti Deck–Cimitero, scarto per costo o effetto, Token e materiali compatibili. Oro: prossima copia Main, turchese: Extra, rosso tratteggiato: rimozione proposta.'],
+  ['relics','02 · Adatta','Shop e percorsi usano lo stesso modello: condizioni, costi e risorse selezionate. Gli effetti non valutati non sono inutili. Il peso nativo dello slot è separato dalla sinergia; lucchetto disponibile se non hai abbastanza monete.'],
+  ['review','03 · Esamina','Coach collega le azioni native abilitate al grafo del Builder e mostra eventuali payoff nominali. Learn opzionale importa prove locali e distingue osservazioni precedenti da esiti incerti; nessuna lettura di carte nascoste o modifica di priorità in duello.']
  ]:[
-  ['graph','01 · Build','The live guide suggests quantities, reachable materials and replacements. Experimental Full Deck Strategy compares compatible engines from your collection.'],
-  ['packages','02 · Practice','Coach button in solo duels: visible-state reading, native options and on-demand advice. Six practice scenarios remain in the Lab.'],
-  ['forge','03 · Review','Import replay metadata or Run Chronicles observations and review Coach feedback. Distinguishes hints, observed clicks and unknown resolutions.']
+  ['graph','01 · Build','Compare the deck before and after a change: Deck-to-GY links, discard by cost or effect, Tokens and compatible materials. Gold: next Main copy; teal: Extra; dashed red: proposed removal.'],
+  ['relics','02 · Adapt','Shop and routes share one strategic model: conditions, costs and selected resources. Unassessed effects are not worthless. Native slot weight is separate from strategy; retain an unaffordable relic with the native lock.'],
+  ['review','03 · Review','Coach connects enabled native actions to Builder resource links and nominal payoffs. Optional Learn imports local evidence and distinguishes prior observations from uncertain outcomes; no hidden cards or learned action ranking.']
  ];
- for(const [key,title,body] of items){const card=el('article','dc-release-feature');card.append(artwork(key,title,'dc-release-art'),el('h3','',title),el('p','',body));grid.append(card);}
- root.append(grid);
- const example=el('div','dc-release-example');example.append(el('strong','',it?'Da provare: Red Rose e Black Rose':'Try it: Red Rose and Black Rose'),el('p','',it?'Red Rose in CL1, Black Rose in CL2: prima la pulizia, poi il recupero. Il test richiede un bersaglio legale rimasto.':'Red Rose CL1, Black Rose CL2: wipe, then recover. This requires a valid remaining target.'));
- root.append(example,el('p','dc-small',it?'Illustrazioni schematiche, non screenshot. Raccomandazioni statiche, non percentuali di vittoria. Scambi solo dopo Accetta; nessun acquisto o scambio di Forgia automatico.':'Illustrations, not screenshots. Static recommendations, not win rates. Deck changes require Accept; no automatic purchases or Forge trades.'));
- return root;
+ for(const [key,caption,body] of items){const card=el('article','dc-release-feature');card.append(artwork(key,caption,'dc-release-art'),el('h3','',caption),el('p','',body));grid.append(card);}root.append(grid);
+ const compact=el('div','dc-release-example');compact.append(el('strong','',it?'Più spazio alle carte':'More room for cards'),el('p','',it?'La barra Codex parte chiusa. Aprila per vedere i motivi e conferma con Accetta. I filtri restano nel menu nativo; i badge delle reliquie accanto alle ricompense. La collezione viene rivalutata dopo modifiche, acquisti e scambi in Forgia. La guida ha controlli separati per espansione e dettagli, anche da tastiera o touch. Le sequenze di evocazione distinguono corpi autonomi e coppie che risparmiano la Normal, senza premiare ogni Livello 4 generico.':'Codex starts minimized. Expand it to see the reasons and explicitly Accept a change. Filters stay in the native menu; relic badges stay beside rewards. Verified collection edits, shop purchases and Forge exchanges refresh advice. Guide expansion and card details are separate keyboard and touch targets. Free empty-field and family extenders are modeled as directed placement sequences; a no-Normal pair is not equivalent to two arbitrary Level 4 bodies.'));root.append(compact);
+ const checks=el('div','dc-release-example');checks.append(el('strong','',it?'Controlli sui requisiti e sul contesto':'Material and context checks'),el('p','',it?'Rituali, Fusioni e materiali Synchro/Xyz rispettano requisiti stampati più precisi. Le reliquie richiedono risorse disponibili nella finestra corretta; gli effetti non verificati restano senza punteggio. Coach distingue i tipi di azione, esclude controlli fuori schermo e non riutilizza scelte storiche incompatibili. Anche oltre il minimo, i tagli prudenti confrontano densità e rischio; lo shop distingue i costi di famiglia realmente disponibili.':'Rituals, Fusions and Synchro/Xyz materials follow more precise printed requirements. Relics require resources in the relevant window; unverified effects remain unscored. Coach distinguishes action types, excludes off-screen controls, and does not reuse incompatible historical choices. Above the minimum, cautious trims compare opening density and risk; shop advice checks actual family-cost availability.'));root.append(checks);
+ root.append(el('p','dc-small',it?'Illustrazioni schematiche, non screenshot. Consigli condizionali, non percentuali di vittoria. Nessuna giocata, compra o scambio automatici.':'Schematic illustrations, not screenshots. Conditional advice, not win rates. No autoplay, automatic purchases or trades.'));return root;
+}
+
+
+/* Versioned, static semantics for the *loaded* catalogue; no external data,
+ * no script execution and no claim that an effect is legally activatable.
+ * Typed clauses can contribute a conditional relation; lexical/structural
+ * signals are discovery/audit metadata only, never a scoring input by themselves. */
+const CS_SCHEMA='codex-card-semantics/1';
+const csCache=new WeakMap(),csDiscardProviderCache=new WeakMap(),csDiscardPayoffCache=new WeakMap();
+const csNorm=s=>String(s??'').normalize('NFKC').replace(/[“”]/g,'"').toLowerCase().replace(/\s+/g,' ').trim();
+const csZone=s=>({gy:'gy',graveyard:'gy',deck:'deck',hand:'hand',field:'field','monster zone':'field','banishment':'banished','banished':'banished','extra deck':'extra','spell & trap zone':'backrow','material':'material'}[csNorm(s)]||'unknown');
+const csUnique=xs=>[...new Set(xs)];
+const csDeepFreeze=o=>{if(o&&typeof o==='object'&&!Object.isFrozen(o)){for(const v of Object.values(o))csDeepFreeze(v);Object.freeze(o);}return o;};
+function csKey(card){return JSON.stringify([card.id,card.name,card.desc,card.type,card.race,card.attribute,card.level,card.atk,card.defense,card.data?.type,card.data?.code,card.data?.alias,card.data?.level,card.data?.setcodes,card.data?.link_marker,card.data?.lscale,card.data?.rscale]);}
+function csEvent(clause){
+ const t=csNorm(clause),m=/^(?:if|when) this card (?:is|was) sent(?: from (?:your |the )?(deck|hand|field|monster zone|extra deck))? to (?:the |your )?(gy|graveyard)( by (?:a )?card effect)?(?:, except during the damage step)?$/.exec(t);
+ if(m)return {kind:'sent-to-gy',source:csZone(m[1]),effectOnly:!!m[3],actor:'self',timing:t.startsWith('when')?'when':'if'};
+ if(/^(?:if|when) this card is discarded to (?:the |your )?(?:gy|graveyard)(?: by (?:a )?card effect)?$/.test(t))return {kind:'discarded-to-gy',source:'hand',effectOnly:/by (?:a )?card effect/.test(t),actor:'self'};
+ if(/^(?:if|when) this card is (?:normal (?:or special )?|special )?summoned(?:, except during the damage step)?$/.test(t))return {kind:/normal or special/.test(t)?'normal-or-special-summon':/normal/.test(t)?'normal-summon':/special/.test(t)?'special-summon':'summon',actor:'self'};
+ if(/^(?:if|when) this card is banished(?:, except during the damage step)?$/.test(t))return {kind:'banished',actor:'self'};
+ if(/^while this card is in your hand or (?:gy|graveyard), if you control 2 or more light and\/or dark dragon monsters$/.test(t))return {kind:'while-in-hand-or-gy',actor:'self',condition:{kind:'controlled-monsters',count:2,race:'dragon',attributes:['light','dark']}};
+ if(/^(?:if|when) this card is synchro summoned$/.test(t))return {kind:'synchro-summon',actor:'self'};
+ if(/^(?:if|when) this card is xyz summoned$/.test(t))return {kind:'xyz-summon',actor:'self'};
+ if(/^if this card is in your (?:gy|graveyard)$/.test(t))return {kind:'while-in-gy',actor:'self'};
+ if(/^if this card is banished$/.test(t))return {kind:'banished',actor:'self'};
+ if(/^once per turn$/.test(t))return {kind:'once-turn'};
+ if(!t)return {kind:'activation'};
+ return {kind:'unresolved-condition'};
+}
+function csClauses(text){return csNorm(text).split(/(?<=\.)\s+|\n/).map(x=>x.replace(/\.$/,'').trim()).filter(Boolean);}
+function csCost(clause){
+ const t=csNorm(clause).replace(/^you can /,'');if(!t)return [];
+ const rows=[];const add=(kind,from,to,n,subject)=>rows.push({kind,from,to,count:n,subject});
+ let m;
+ if((m=/^discard (this card|[1-9] cards?|[1-9] [a-z -]+ monsters?)$/.exec(t)))add('discard','hand','gy',m[1]==='this card'?1:Number(m[1][0]),m[1]==='this card'?'self':m[1].slice(2));
+ else if((m=/^detach ([1-9]) materials?(?: from this card)?$/.exec(t)))add('detach','material','gy',+m[1],'material');
+ else if((m=/^tribute (this card|[1-9] monsters?)$/.exec(t)))add('tribute','field','gy',m[1]==='this card'?1:Number(m[1][0]),m[1]==='this card'?'self':'monster');
+ else if((m=/^pay (\d+) lp$/.exec(t)))add('pay','lp','spent',+m[1],'lp');
+ else if((m=/^banish (this card|[1-9] [a-z -]+ monsters?) from your (gy|graveyard|hand)$/.exec(t)))add('banish',csZone(m[2]),'banished',m[1]==='this card'?1:Number(m[1][0]),m[1]==='this card'?'self':m[1].slice(2));
+ else if((m=/^place ([1-9]) cards? from your hand on the top of (?:your|the) deck$/.exec(t)))add('topdeck','hand','deck-top',+m[1],'card');
+ else if((m=/^return ([1-9]) face-up cards? you control to (?:your|the) hand$/.exec(t)))add('return','field','hand',+m[1],'face-up card');
+ else if(/^target [1-9] /.test(t))rows.push({kind:'target-selection',subject:'unresolved',count:Number(t[7])||1});
+ else rows.push({kind:'unresolved-activation-cost'});
+ return rows;
+}
+function csPredicate(p){if(!p||typeof p!=='object')return null;const out={...p};if(out.tuner===false)delete out.tuner;return out;}
+function csTypedEdge(e){
+ const from=String(e.zone||'').split(/ or /).map(csZone),target=csPredicate(e.predicate),activation=String(e.activationClause||'').trim();
+ const colon=activation.lastIndexOf(':'),semicolon=activation.lastIndexOf(';');
+ const event=csEvent(colon>=0?activation.slice(0,colon).trim():activation.replace(/^you can\s*/,'').trim());
+ const cost=semicolon>=0?csCost(activation.slice(colon>=0?colon+1:0,semicolon).trim()):[];
+ return {kind:e.kind==='search'?'search':e.kind==='send'?'send':'summon',from,to:e.kind==='search'?'hand':e.kind==='send'?'gy':'field',target,exclude:[...e.exclude||[]],count:1,event,cost,optional:!!e.optional,condition:e.premise,independent:!!e.independent,confidence:'printed-target-clause',legalStateVerified:false};
+}
+function csSpecialClauses(card,text){
+ const rows=[];const add=(kind,from,to,event,cost,extra={})=>rows.push({kind,from:[from],to,event,cost,count:1,confidence:'printed-strict-clause',legalStateVerified:false,...extra});
+ for(const sentence of csClauses(text)){
+  const colon=sentence.indexOf(':'),head=colon>=0?sentence.slice(0,colon):'',body=colon>=0?sentence.slice(colon+1).trim():sentence;
+  const event=csEvent(head),semi=body.indexOf(';'),cost=semi>=0?csCost(body.slice(0,semi).trim()):[],res=(semi>=0?body.slice(semi+1):body).replace(/^you can /,'').trim();
+  let m;
+  if(event.kind==='sent-to-gy'&&(m=/^special summon ([1-5]) "([^"\n]+ tokens?)"(?: \([^)]*\))?(?: in (?:face-up )?defense position)?(?:,? but [^.]+)?$/.exec(res)))
+   add('create-token','created','field',event,cost,{count:+m[1],target:{name:m[2],token:true}});
+  if(['while-in-gy','sent-to-gy','while-in-hand-or-gy'].includes(event.kind)&&/^special summon this card(?: (?:from your (?:gy|graveyard)|in defense position))?(?:, but banish it when it leaves the field|, and if you do, take \d+ damage)?$/.test(res))
+   add('self-revival','gy','field',event,cost,{target:{self:true},alternativeSource:event.kind==='while-in-hand-or-gy'?'hand':null,banishOnLeave:/banish it when it leaves/.test(res),damage:+(/take (\d+) damage/.exec(res)?.[1]||0)});
+  if((event.kind==='sent-to-gy'||event.kind==='discarded-to-gy'||event.kind==='banished')&&/^special summon this card(?: \(from your (?:gy|graveyard)\))?(?: in defense position)?$/.test(res))
+   add('self-revival',event.kind==='banished'?'banished':'gy','field',event,cost,{target:{self:true}});
+  if((m=/^send the top (card|[1-9] cards?) of your deck to (?:the |your )?(?:gy|graveyard)$/.exec(res)))add('mill','deck','gy',event,cost,{count:m[1]==='card'?1:Number(m[1][0]),random:true});
+  if((m=/^each player draws ([1-9]) cards?, then each player discards ([1-9]) cards?$/.exec(res))){add('draw','deck','hand',event,cost,{count:+m[1],owner:'both',random:true});add('discard','hand','gy',event,[],{count:+m[2],owner:'both',dependentOn:'draw'});}
+  if((m=/^special summon as many "([^"]+)" tuners as possible with different levels from your deck, in defense position$/.exec(res)))add('summon','deck','field',event,cost,{count:null,target:{family:m[1],tuner:true,distinctLevels:true,monster:true},variable:true,position:'defense'});
+  if((m=/^draw ([1-9]) cards?$/.exec(res)))add('draw','deck','hand',event,cost,{count:+m[1],random:true});
+  if((m=/^discard ([1-9]) cards?$/.exec(res)))add('discard','hand','gy',event,cost,{count:+m[1]});
+  if((m=/^banish this card(?:,? (?:then )?banish (?:that target|it))?,? and if you do, return (?:it|this card|them) to the field (?:at|during) the (end phase|end of the battle phase)(?:\b.*)?$/.exec(res)))
+   add('temporary-banish-return','field','field',event,cost,{via:'banished',returnWindow:m[1]});
+  if((m=/^attach (1 [^.;:]{1,100}?) from your (gy|graveyard|hand|deck) to (?:this card|that target) as (?:an? )?material$/.exec(res))){const p=egPredicate(m[1]);if(p)add('attach-material',csZone(m[2]),'material',event,cost,{target:csPredicate(p)});}
+  if((m=/^target (1 [^.;:]{1,100}?) in your (gy|graveyard|banishment); attach (?:it|that target) to (?:this card|that target) as material$/.exec(body))){const p=egPredicate(m[1]);if(p)add('attach-material',csZone(m[2]),'material',event,[{kind:'target-selection'}],{target:csPredicate(p)});}
+ }
+ if(/banish both this card from the field and that target\. return those banished monsters to the field at the end of the battle phase/.test(text))
+  add('temporary-banish-return','field','field',{kind:'battle-step',actor:'self',condition:{kind:'battles-opponent-monster'}},[{kind:'target-selection',subject:'opponent-battling-monster'}],{via:'banished',returnWindow:'end of the battle phase',owner:'self-and-opponent',target:{self:true}});
+ if(/target 2 cards in any gy\(s\); place 1 of them on the top of the deck, and if you do, attach the other to this card as material/.test(text)){
+  const event={kind:'end-battle-phase'};add('topdeck','gy','deck-top',event,[{kind:'pay-half-lp'},{kind:'target-selection',count:2,owner:'either'}],{target:{card:true,owner:'either'}});add('attach-material','gy','material',event,[],{target:{card:true,owner:'either'},dependentOn:'topdeck',distinctTarget:true});
+ }
+ return rows;
+}
+// Operation-level parsing when a precise target predicate is not supported.
+// This preserves source/destination, phase/cost boundaries and uncertainty;
+// it is richer than a tag but intentionally not a deck scoring premise.
+function csPartialOps(text){
+ const rows=[];const add=(kind,from,to,event,cost,extra={})=>rows.push({kind,from:[from],to,event,cost,confidence:'printed-operation-unresolved-target',legalStateVerified:false,...extra});
+ const zone='(gy|graveyard|hand|deck|extra deck|field|monster zone|banishment|spell & trap zone)';
+ for(const sentence of csClauses(text)){
+  const colon=sentence.indexOf(':'),head=colon>=0?sentence.slice(0,colon):'',body=colon>=0?sentence.slice(colon+1).trim():sentence,semi=body.indexOf(';');
+  const event=csEvent(head),cost=semi>=0?csCost(body.slice(0,semi).trim()):[],res=(semi>=0?body.slice(semi+1):body).replace(/^you can /,'').trim();
+  const parts=res.split(/,? (?:then|and if you do|also,?) /).filter(Boolean);
+  for(const part of parts){let m;
+   if((m=new RegExp('^add (.{1,140}?) from (your |the |either )?'+zone+' to (?:your|the) hand(?:,|$|\\b)').exec(part)))add('search-or-recover',csZone(m[3]),'hand',event,cost,{targetText:m[1],owner:m[2]?.trim()==='your'?'own':'unresolved'});
+   else if((m=new RegExp('^special summon (.{1,130}?) from (your |the )?'+zone+'(?:,|$|\\b)').exec(part)))add('summon',csZone(m[3]),'field',event,cost,{targetText:m[1],owner:m[2]?.trim()==='your'?'own':'unresolved'});
+   else if((m=/^special summon (?:this card|it|that target)(?:,|$|\b)/.exec(part)))add('summon','unknown','field',event,cost,{targetText:m[0]});
+   else if((m=new RegExp('^send (.{1,140}?) from (your |the |either )?'+zone+' to (?:the |your )?(?:gy|graveyard)(?:,|$|\\b)').exec(part)))add('send',csZone(m[3]),'gy',event,cost,{targetText:m[1],owner:m[2]?.trim()==='your'?'own':'unresolved'});
+   else if((m=/^send (.{1,130}?) to (?:the |your )?(?:gy|graveyard)(?:,|$|\b)/.exec(part)))add('send','unknown','gy',event,cost,{targetText:m[1]});
+   else if((m=/^destroy (.{1,130})/.exec(part)))add('destroy',/on the field|you control|opponent controls/.test(m[1])?'field':'unknown','unknown',event,cost,{targetText:m[1],cause:'effect'});
+   else if((m=/^negate (.{1,130})/.exec(part)))add('negate','unknown','unknown',event,cost,{targetText:m[1]});
+   else if((m=new RegExp('^banish (.{1,120}?) from (your |the |either )?'+zone+'(?:,|$|\\b)').exec(part)))add('banish',csZone(m[3]),'banished',event,cost,{targetText:m[1],owner:m[2]?.trim()==='your'?'own':'unresolved'});
+   else if((m=/^banish (.{1,130})/.exec(part)))add('banish','unknown','banished',event,cost,{targetText:m[1]});
+   else if((m=/^return (.{1,130}?) to (?:the |your )?(hand|field|deck|extra deck)(?:,|$|\b)/.exec(part)))add('return','unknown',csZone(m[2]),event,cost,{targetText:m[1]});
+   else if((m=/^attach (.{1,130}?) to (?:this card|that target) as (?:an? )?material(?:,|$|\b)/.exec(part)))add('attach-material','unknown','material',event,cost,{targetText:m[1]});
+   else if((m=/^discard (.{1,100})/.exec(part)))add('discard','hand','gy',event,cost,{targetText:m[1]});
+   else if((m=/^draw (.{1,80})/.exec(part)))add('draw','deck','hand',event,cost,{targetText:m[1],random:true});
+   else if((m=/^(?:increase|reduce|change|make) (.{1,130}?) (?:level|levels|rank|ranks) (.{1,80})/.exec(part)))add('level-or-rank-adjust','field','field',event,cost,{targetText:m[1],adjustmentText:m[2]});
+  }
+ }
+ return rows;
+}
+const metadataExtraType=type=>Boolean(type&(64|8192|8388608|67108864));
+function csMaterial(card,type){
+ if(type&8388608){const p=xpMaterials(card);return p?{method:'Xyz',rank:p.level,count:p.need,variable:/^\d+\+/.test(String(card.desc||'').trim()),qualifier:p.qualifier??null,status:'printed-recipe'}:{method:'Xyz',status:'unresolved'};}
+ if(type&(64|8192|67108864)){const m=type&64?'Fusion':type&8192?'Synchro':'Link',slots=parseSlots(card);return slots?{method:m,status:'printed-recipe',slots:slots.map(({label,count,variable,exact})=>({label,count,variable,exact}))}:{method:m,status:'unresolved'};}
+ if(type&128)return {method:'Ritual',status:'unresolved'};
+ return null;
+}
+function cardSemantic(card){
+ if(!card||typeof card!=='object')return null;
+ const key=csKey(card),cached=csCache.get(card);if(cached?.key===key)return cached.value;
+ const input=cached?{...card}:card,type=Number(card.data?.type)||0,text=csNorm(card.desc),kind=type&1?'monster':type&2?'spell':type&4?'trap':'unknown';
+ const effect=Boolean(type&32)||kind==='spell'||kind==='trap'||Boolean(type&16777216),recipe=csMaterial(input,type),ordinary=kind==='monster'&&!effect&&!(type&16777216);
+ // The material recipe is not an activation condition.
+ const raw=String(card.desc||''),lines=raw.split(/\r\n|\r|\n/);
+ const effectText=recipe?.status==='printed-recipe'&&lines.length>1&&metadataExtraType(type)?csNorm(lines.slice(1).join(' ')):text;
+ const effectInput=effectText===text?input:{...input,desc:effectText};
+ const typed=[...effectEdges(effectInput).map(csTypedEdge),...csSpecialClauses(effectInput,effectText)];
+ const operations=[...new Map(typed.map(r=>[JSON.stringify(r),r])).values()];
+ const partial=csPartialOps(effectText).filter(o=>!operations.some(t=>t.kind===o.kind&&t.to===o.to&&JSON.stringify(t.from)===JSON.stringify(o.from)));
+ const partialOperations=[...new Map(partial.map(r=>[JSON.stringify(r),r])).values()];
+ const structural=luaFactsFor(input),flags=structural?Object.entries(LUA_FLAGS).filter(([,bit])=>structural.mask&bit).map(([name])=>name):[];
+ const lexical=[];for(const [name,re] of Object.entries({search:/\badd .{1,100}from (?:your |the )?deck to (?:your |the )?hand/,summon:/\bspecial summon\b/,gy:/\b(?:gy|graveyard)\b/,discard:/\bdiscard(?:ed|s)?\b/,banish:/\bbanish(?:ed|ment)?\b/,destroy:/\bdestroy(?:ed|s)?\b/,negate:/\bnegate(?:d|s)?\b/,draw:/\bdraw\b/,material:/\bmaterial(?:s)?\b/,attach:/\battach\b/,return:/\breturn\b/,level:/\blevel\b/,rank:/\brank\b/,lock:/\bcannot (?:normal |special )?summon\b/}))if(re.test(text))lexical.push(name);
+ const limit=/\bonce per (turn|duel)\b/.exec(text)?.[1]||null;
+ const metadata={kind,type,extra:!!(type&(64|8192|8388608|67108864)),token:!!(type&16384),normal:!!(type&16),tuner:!!(type&4096),level:kind==='monster'&&!(type&(8388608|67108864))?Number(card.level??(Number(card.data?.level)&255))||null:null,rank:type&8388608?Number(card.level)||null:null,link:type&67108864?Number(card.level)||null:null,race:card.race||null,attribute:card.attribute||null,alias:Number(card.data?.alias)||null,setcodes:Array.isArray(card.data?.setcodes)?card.data.setcodes.map(Number).filter(Number.isFinite):[]};
+ const discardProviders=cardSemanticDiscardProviders(card),discardPayoffs=cardSemanticDiscardPayoffs(card);
+ const status=!text||kind==='unknown'?'unknown':ordinary?(recipe?.status==='unresolved'?'partial':'metadata-only'):operations.length||discardProviders.length||discardPayoffs.length||recipe?.status==='printed-recipe'?'partial-typed':partialOperations.length?'partial-operation':structural?'structural-only':'unresolved-text';
+ const roles=csUnique([...operations.flatMap(o=>o.kind==='search'||o.kind==='draw'?['access']:['summon','self-revival','create-token'].includes(o.kind)?['extend',...(o.from.includes('gy')?['recover']:[])]:o.kind==='send'||o.kind==='mill'?['setup']:o.kind==='attach-material'?['material-recycle']:[]),...(discardProviders.length?['discard-outlet']:[]),...(discardPayoffs.length?['discard-trigger']:[])]);
+ const result=csDeepFreeze({schema:CS_SCHEMA,id:Number(card.id)||null,metadata,status,described:!!text,recipe,operations,partialOperations,discardProviders,discardPayoffs,roles,limit,restrictions:{summon:lexical.includes('lock'),unknown:effect},lexicalSignals:lexical,structural:structural?{source:structural.source,sourceKind:structural.sourceKind,flags,checks:structural.checks,confidence:'script-structural-not-current-legality'}:null,legalStateVerified:false,completeEffectCoverage:false});
+ csCache.set(card,{key,value:result});return result;
+}
+function cardSemanticAudit(cards){
+ const totals={schema:CS_SCHEMA,entries:0,distinct:0,metadata:0,described:0,typed:0,operationOnly:0,discardProviders:0,discardPayoffs:0,structural:0,recipes:0,unknown:0,status:{},operations:{},sources:{}};const seen=new Set();
+ for(const c of cards||[]){const s=cardSemantic(c);if(!s)continue;totals.entries++;if(seen.has(s.id))continue;seen.add(s.id);totals.distinct++;if(s.metadata.kind!=='unknown')totals.metadata++;if(s.described)totals.described++;if(s.operations.length||s.discardProviders.length||s.discardPayoffs.length)totals.typed++;if(s.discardProviders.length)totals.discardProviders++;if(s.discardPayoffs.length)totals.discardPayoffs++;if(s.partialOperations.length)totals.operationOnly++;if(s.recipe?.status==='printed-recipe')totals.recipes++;if(s.status==='unknown'||s.status==='unresolved-text')totals.unknown++;if(s.structural){totals.structural++;totals.sources[s.structural.source]=(totals.sources[s.structural.source]||0)+1;}totals.status[s.status]=(totals.status[s.status]||0)+1;for(const op of new Set([...s.operations,...s.partialOperations].map(x=>x.kind)))totals.operations[op]=(totals.operations[op]||0)+1;}
+ return totals;
+}
+function cardSemanticGyKind(card,{source='deck',cause='effect',deck=[]}={}){
+ const s=cardSemantic(card);if(!s)return null;
+ for(const o of s.operations){
+  if(o.event.kind==='sent-to-gy'&&(o.event.source==='unknown'||o.event.source===source)&&(!o.event.effectOnly||cause==='effect')){
+   if(o.kind==='create-token')return 'token-material';
+   if(o.kind==='search')return 'gy-search';
+   if(o.kind==='self-revival')return 'self-revival';
+  }
+  if(o.kind==='self-revival'&&o.event.kind==='while-in-gy'&&!o.cost.some(c=>c.kind==='unresolved-activation-cost'))return 'self-revival';
+  if(o.kind==='self-revival'&&o.event.kind==='while-in-hand-or-gy'&&o.event.condition?.kind==='controlled-monsters'){
+   const c=o.event.condition;const selected=deck.filter(x=>x.id!==card.id&&egMain(x)&&egRace(x)===c.race&&c.attributes.includes(egAttr(x))&&egCanSpecial(x));
+   if(selected.length>=c.count)return 'self-revival';
+  }
+ }
+ return null;
+}
+function cardSemanticSendCause(provider,edge){
+ if(edge.kind!=='send')return 'unknown';
+ const values=[];
+ for(const sentence of csClauses(egText(provider)))for(const m of sentence.matchAll(/send (1 [^.;:]{1,110}?) from your deck to (?:the |your )?(?:gy|graveyard)/g)){
+  const p=egPredicate(m[1]);if(!p||JSON.stringify(p)!==JSON.stringify(edge.predicate))continue;
+  const semi=sentence.indexOf(';');values.push(semi>=0&&m.index<semi?'cost':'effect');
+ }
+ return values.length&&values.every(x=>x===values[0])?values[0]:'unknown';
+}
+function cardSemanticSelectedTargets(operation,provider,deck){
+ if(operation?.confidence!=='printed-strict-clause'||operation.kind!=='summon'||!operation.target?.family||!operation.target.distinctLevels)return [];
+ const targets=deck.filter(c=>c.id!==provider.id&&egMain(c)&&egCanSpecial(c)&&Boolean(egType(c)&4096)&&reqFamily(c,operation.target.family)&&egLevel(c)>0);
+ const byLevel=new Map();for(const c of targets)if(!byLevel.has(egLevel(c)))byLevel.set(egLevel(c),c);
+ return [...byLevel.values()];
+}
+/* Explicit discard providers and recipients. The reason is preserved: a
+ * semicolon cost can trigger Fabled-style effects but never effects requiring
+ * discard BY CARD EFFECT. A self-discard is not a generic hand-discard outlet. */
+function csDiscardOperand(fragment){
+ const m=/^discard (1|2) (cards?|"[^"]+" monsters?|[a-z -]+(?:-type)? monsters?)(?: to (?:the |your )?(?:gy|graveyard))?(?:, except "([^"]+)")?(?:$|(?=,|;| and | then ))/.exec(fragment.trim().replace(/^you can /,''));
+ if(!m)return null;const p=m[2],result={count:Number(m[1]),exclude:m[3]||null};
+ if(/^cards?$/.test(p))return {...result,predicate:{card:true}};
+ const fam=/^"([^"]+)" monsters?$/.exec(p);if(fam)return {...result,predicate:{family:fam[1],monster:true}};
+ const race=p.replace(/(?:-type)? monsters?$/,'').trim();if(RF_RACES.includes(race))return {...result,predicate:{race,monster:true}};
+ return null;
+}
+function cardSemanticDiscardProviders(card){
+ const raw=card?.desc||'',cached=csDiscardProviderCache.get(card);if(cached?.raw===raw)return cached.rows;
+ const rows=[];const text=csNorm(raw);
+ for(const sentence of csClauses(text)){
+  const colon=sentence.indexOf(':'),head=colon>=0?sentence.slice(0,colon):'',body=colon>=0?sentence.slice(colon+1).trim():sentence,semi=body.indexOf(';');
+  const event=csEvent(head),costPart=semi>=0?body.slice(0,semi).trim():'',resolution=(semi>=0?body.slice(semi+1):body).replace(/^you can /,'').trim();
+  const cost=csDiscardOperand(costPart);if(cost)rows.push({...cost,event,cause:'cost',condition:event.kind});
+  const both=/^each player draws ([1-9]) cards?, then each player discards (1|2) cards?$/.exec(resolution);if(both){rows.push({count:+both[2],exclude:null,predicate:{card:true},event,cause:'effect',condition:'both-draw-then-discard'});continue;}
+  const effect=csDiscardOperand(resolution)||csDiscardOperand(resolution.split(', then ').at(-1));
+  if(effect)rows.push({...effect,event,cause:'effect',condition:event.kind,activationCosts:csCost(costPart)});
+ }
+ csDiscardProviderCache.set(card,{raw,rows});return rows;
+}
+function cardSemanticDiscardPayoffs(card){
+ const raw=card?.desc||'',cached=csDiscardPayoffCache.get(card);if(cached?.raw===raw)return cached.rows;
+ const rows=[],text=csNorm(raw);
+ for(const sentence of csClauses(text)){
+  const m=/^(?:if|when) this card is discarded to (?:the |your )?(?:gy|graveyard)( by (?:a )?card effect)?:\s*(.+)$/.exec(sentence);if(!m)continue;
+  const effect=m[2].replace(/^you can /,''),reason=!!m[1],event={kind:'discarded-to-gy',source:'hand',effectOnly:reason};
+  if(/^special summon (?:this card|it)(?:[,. ]|$)/.test(effect))rows.push({kind:'self-revival',event});
+  else if(/^draw [1-9] cards?(?:$|, or, if it was discarded from)/.test(effect))rows.push({kind:'draw',event});
+  else if(/^target 1 [^.;]{1,100} your opponent controls; destroy (?:that target|it)(?:,|$)/.test(effect))rows.push({kind:'destroy',event,condition:'opponent-target-required'});
+  else {
+   const search=/^add 1 "([^"]+)" (monster|card|spell|trap|spell\/trap) from your deck to your hand(?:,|$)/.exec(effect)||/^if it was discarded from your hand to your gy by an opponent's card effect, you can target 1 monster in your opponent's gy; add 1 "([^"]+)" (monster|card|spell|trap|spell\/trap) from your deck to your hand(?:,|$)/.exec(effect);
+   if(search)rows.push({kind:'search',event,family:search[1],targetClass:search[2],condition:'compatible-selected-target'});
+  }
+ }
+ csDiscardPayoffCache.set(card,{raw,rows});return rows;
+}
+function csDiscardTargetFits(spec,card){
+ if(spec.exclude===egName(card))return false;const p=spec.predicate;
+ return (!p.monster||egMain(card))&&(!p.family||reqFamily(card,p.family))&&(!p.race||egRace(card)===p.race);
+}
+function cardSemanticDiscardPaths(deck,focusId=null){
+ const cards=egUnique(deck),rows=[];
+ for(const provider of cards){
+  const t=egText(provider);if(egMain(provider)&&!egNormal(provider)&&!/from your hand|if this card is in your (?:gy|graveyard)/.test(t))continue;
+  for(const spec of cardSemanticDiscardProviders(provider))for(const target of cards){
+   if(focusId!=null&&provider.id!==focusId&&target.id!==focusId||target.id===provider.id||!csDiscardTargetFits(spec,target))continue;
+   if(spec.count>1&&deck.filter(c=>c.id!==provider.id&&csDiscardTargetFits(spec,c)).length<spec.count)continue;
+   if(spec.activationCosts?.some(c=>c.kind==='banish'&&c.from==='gy')&&!deck.some(c=>c.id!==target.id&&c.id!==provider.id&&csDiscardTargetFits(spec,c)))continue;
+   for(const payoff of cardSemanticDiscardPayoffs(target)){
+    if(payoff.event.effectOnly&&spec.cause!=='effect')continue;
+    if(payoff.kind==='search'&&!cards.some(c=>c.id!==target.id&&reqFamily(c,payoff.family)&&(payoff.targetClass==='card'||payoff.targetClass==='monster'&&egMain(c)||payoff.targetClass==='spell'&&egType(c)&2||payoff.targetClass==='trap'&&egType(c)&4||payoff.targetClass==='spell/trap'&&egType(c)&6)))continue;
+    rows.push({providerId:provider.id,targetId:target.id,cause:spec.cause,payoff:payoff.kind,condition:payoff.condition||spec.condition,conditional:true});
+   }
+  }
+ }
+ return [...new Map(rows.map(r=>[`${r.providerId}:${r.targetId}:${r.cause}:${r.payoff}`,r])).values()];
+}
+function cardSemanticDiscardEvidence(card,context){
+ const deck=context.deckCounts.has(card.id)?context.deck:[...context.deck,card],paths=cardSemanticDiscardPaths(deck,card.id);
+ return paths.length?{code:'engine-typed-discard-cycle',points:Math.min(4,2+paths.length),role:'extend',cardIds:[...new Set(paths.flatMap(p=>[p.providerId,p.targetId]).filter(id=>id!==card.id))],paths:paths.slice(0,8),premise:'Printed discard cause and a selected compatible trigger; actual hand, cost, target and timing remain conditional',conditional:true}:null;
+}
+
+/* Codex Learn — local, opt-in evidence and conservative paired-test advice.
+ * Native metadata and Chronicle summaries are observations, never a proof of
+ * legal actions or attribution. External replay reports are explicitly reported,
+ * not verified by this client. No network, native save writes, or RNG changes. */
+const LEARN_SCHEMA=1, LEARN_KEY='duelist-codex.learn.v1', LEARN_LIMIT=120, LEARN_CHARS=480000;
+const LEARN_KINDS=new Set(['native-metadata','observed-run','observed-duel','reported-native','reported-verifier','reported-decisions']);
+const LEARN_METRICS=['turns','summons','activations','attacks','damage','damageTaken','lpBefore','lpAfter','recoveries','interruptions','openingNoAccess'];
+const learnObject=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const learnText=(x,max=80)=>typeof x==='string'&&x.length<=max&&/^[a-zA-Z0-9._:+/-]+$/.test(x)?x:null;
+const learnHash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)?x:null;
+const learnCard=x=>Number.isSafeInteger(x)&&x>0&&x<=999999999;
+const learnIds=(x,max,min=0)=>Array.isArray(x)&&x.length>=min&&x.length<=max&&x.every(learnCard)?[...x]:null;
+const learnNum=(x,max=1000000000)=>Number.isSafeInteger(x)&&x>=0&&x<=max?x:null;
+const learnOutcome=x=>['win','loss','draw'].includes(x)?x:null;
+const learnList=(x,max=50)=>Array.isArray(x)&&x.length<=max&&x.every(s=>learnText(s,100))?[...new Set(x)].sort():null;
+const learnEq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const learnMetrics=x=>Object.fromEntries(LEARN_METRICS.flatMap(k=>{const v=learnNum(x?.[k]);return v==null?[]:[[k,v]];}));
+function learnMods(x){
+ if(!Array.isArray(x)||x.length>40)return null;const rows=[];const seen=new Set(),orders=new Set();
+ for(const row of x){const id=learnText(row?.id,100),version=learnText(row?.version,40),order=learnNum(row?.order,39);if(!id||!version||order==null||seen.has(id)||orders.has(order))return null;seen.add(id);orders.add(order);rows.push({id,version,order});}
+ return rows.sort((a,b)=>a.order-b.order);
+}
+function learnDeck(x){const main=learnIds(x?.main,200,1),extra=learnIds(x?.extra,30);return main&&extra&&x?.ordered===true?{main,extra,ordered:true}:null;}
+// Canonical rules object limited to public deck/campaign constraints. Never copy
+// game internals, private context, executable strings, or unknown keys.
+function learnRules(x){
+ if(!learnObject(x))return null;const campaign=learnNum(x.campaign,1000000000),deck=x.deck;
+ if(campaign==null||!learnObject(deck)||!learnObject(deck.cards)||Object.keys(deck).some(k=>!['cards','copies','extra','main','listed'].includes(k)))return null;
+ const cards={};const entries=Object.entries(deck.cards);if(entries.length>200)return null;
+ for(const [id,n] of entries.sort((a,b)=>Number(a[0])-Number(b[0]))){if(!learnCard(Number(id))||String(Number(id))!==id||learnNum(n,99)==null)return null;cards[id]=n;}
+ const limits={cards};for(const k of ['copies','extra','main'])if(Object.hasOwn(deck,k)){if(deck[k]!==null&&learnNum(deck[k],200)==null)return null;limits[k]=deck[k];}
+ if(deck.listed!=null){if(!learnObject(deck.listed))return null;limits.listed={};for(const k of ['forbidden','limited','semi_limited']){const n=learnNum(deck.listed[k],200);if(n==null)return null;limits.listed[k]=n;}}
+ const modifiers=x.modifiers==null?null:learnModifiers(x.modifiers);if(x.modifiers!=null&&!modifiers)return null;
+ return {campaign,deck:limits,...(modifiers?{modifiers}:{})};
+}
+function learnModifiers(x){
+ if(!learnObject(x))return null;const challenge=learnNum(x.challenge,1000),bossRules=learnNum(x.bossRules),rewardRules=learnNum(x.rewardRules),cursedRelics=learnList(x.cursedRelics),duelCurses=learnList(x.duelCurses),bossCursed=learnList(x.bossCursed);
+ const bossCurse=x.bossCurse===null?null:learnText(x.bossCurse,100);if(challenge==null||bossRules==null||rewardRules==null||!cursedRelics||!duelCurses||!bossCursed||x.bossCurse!==null&&!bossCurse)return null;
+ return {challenge,bossRules,rewardRules,cursedRelics,duelCurses,bossCursed,bossCurse};
+}
+async function learnDigest(value){
+ const subtle=globalThis.crypto?.subtle;if(!subtle)throw Error('Secure digest not available; import not saved');
+ const hash=await subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));return [...new Uint8Array(hash)].map(n=>n.toString(16).padStart(2,'0')).join('');
+}
+function learnContext(x){
+ if(!learnObject(x))return null;
+ const gameVersion=learnText(x.gameVersion,40),modVersion=learnText(x.modVersion,40),core=learnText(x.core,80),format=['solo-campaign','free-solo','hat'].includes(x.format)?x.format:null,pilot=['deterministic','cpu','human'].includes(x.pilot)?x.pilot:null,pilotVersion=learnText(x.pilotVersion,80),deck=learnDeck(x.deck),mods=learnMods(x.mods),relics=learnList(x.relics),curses=learnList(x.curses),rules=learnRules(x.rules);
+ if(!gameVersion||!modVersion||!core||!format||!pilot||!pilotVersion||!deck||!mods||!relics||!curses||!rules)return null;
+ return {gameVersion,modVersion,core,format,pilot,pilotVersion,deck,mods,relics,curses,rules};
+}
+function learnVerifier(x){
+ if(x?.engine!=='ygord-native'||x.completed!==true||x.errors!==0||x.legalReplay!==true)return null;
+ const version=learnText(x.version,80),expected=learnNum(x.expectedResponses,200000),replayed=learnNum(x.replayedResponses,200000);
+ return version&&expected>0&&replayed===expected?{engine:'ygord-native',version,completed:true,errors:0,legalReplay:true,expectedResponses:expected,replayedResponses:replayed}:null;
+}
+function learnOwnEvents(x,deck){
+ if(!Array.isArray(x)||x.length>1000)return null;const own=new Set([...deck.main,...deck.extra]),out=[],keys=new Set();
+ for(const e of x){const turn=learnNum(e?.turn,1000),index=e?.responseIndex===-1?-1:learnNum(e?.responseIndex,200000),cardId=e?.cardId,kind=e?.kind;
+  if(turn==null||turn===0&&(index!==-1||kind!=='draw')||index==null||!own.has(cardId)||!['summon','activate','draw','recover','interrupt'].includes(kind))return null;
+  const key=[turn,index,cardId,kind].join(':');if(keys.has(key))continue;keys.add(key);out.push({turn,responseIndex:index,cardId,kind});
+ }return out;
+}
+function learnExternalRecord(x){
+ const key=learnHash(x?.sourceReplayDigest),scenario=learnHash(x?.scenarioDigest),context=learnContext(x?.context),verification=learnVerifier(x?.verifier),outcome=learnOutcome(x?.result?.outcome);
+ if(!key||!scenario||!context||!verification||!outcome)return null;
+ const events=learnOwnEvents(x.ownEvents||[],context.deck);if(!events||events.some(e=>e.responseIndex>=verification.replayedResponses))return null;
+ return {key,kind:'reported-native',evidence:'external-report-not-replayed',context,scenario,verification,outcome,metrics:learnMetrics(x.result.metrics),events};
+}
+function learnVerifierRecord(x){
+ const key=learnHash(x?.sourceReplayDigest),scenario=learnHash(x?.scenarioDigest),gameVersion=learnText(x?.context?.gameVersion,40),core=learnText(x?.context?.core,80),format=['solo-campaign','free-solo','hat'].includes(x?.context?.format)?x.context.format:null,deck=learnDeck(x?.context?.deck),verification=learnVerifier(x?.verifier),outcome=learnOutcome(x?.result?.outcome);
+ if(!key||!scenario||!gameVersion||!core||!format||!deck||!verification||!outcome)return null;
+ const events=learnOwnEvents(x.ownEvents||[],deck);if(!events||events.some(e=>e.responseIndex>=verification.replayedResponses))return null;
+ return {key,kind:'reported-verifier',evidence:'external-verifier-not-replayed-locally',context:{gameVersion,core,format,deck},scenario,verification,outcome,metrics:learnMetrics(x.result.metrics),events};
+}
+// The two native sources intentionally sanitize independently. A run summary's
+// finalDeck is not an ordered per-duel list; timeline and stats never attach to cards.
+async function learnImportRecords(raw){
+ if(raw?.format==='ygo-replay'){
+  const x=nativeReplayMetadata(raw,0),core=learnText(raw.core,80),key=await learnDigest(['native-metadata',x.version,raw.core,raw.start,raw.responses,x.ended]);
+  return [{key,kind:'native-metadata',evidence:'metadata-only',gameVersion:x.version||null,core,deck:{main:x.main,extra:x.extra,ordered:true},ended:x.ended,modded:typeof raw.modded==='boolean'?raw.modded:null,hasCustomCards:x.hasCustomCards,decisions:x.decisionRecordCount}];
+ }
+ if(raw?.schema==='codex-private-replay-corpus'&&raw.schemaVersion===1){
+  if(!Array.isArray(raw.records)||raw.records.length<1||raw.records.length>LEARN_LIMIT)throw Error('Invalid local replay corpus');
+  const records=[];for(const row of raw.records){if(!learnHash(row?.recordHash)||!learnHash(row?.sourceSha256)||row?.replay?.format!=='ygo-replay')throw Error('Invalid corpus record');
+   const replay={...row.replay,modded:typeof row.replay.modded==='boolean'?row.replay.modded:typeof row.signal?.modded==='boolean'?row.signal.modded:undefined};records.push(...await learnImportRecords(replay));
+  }return records;
+ }
+ if(raw?.kind==='codex-native-visible-decisions'&&raw.schemaVersion===LEARN_SCHEMA)return coachImportDecisions(raw);
+ if(['codex-learn-native-report','codex-learn-verified-trace'].includes(raw?.kind)&&raw.schemaVersion===LEARN_SCHEMA){
+  if(!Array.isArray(raw.records)||raw.records.length>LEARN_LIMIT||!raw.records.length)throw Error('Invalid report');
+  const rows=raw.records.map(raw.kind==='codex-learn-verified-trace'?learnVerifierRecord:learnExternalRecord);if(rows.some(x=>!x))throw Error('Invalid complete replay report');return rows;
+ }
+ const chronicles=raw?.source==='ygord'&&raw?.mod==='run-chronicles'&&raw?.kind==='campaign-chronicles'&&raw?.schemaVersion===1;
+ if(!chronicles||!Array.isArray(raw.records)||!raw.records.length||raw.records.length>LEARN_LIMIT)throw Error('Unsupported or invalid Learn source');
+ const out=[];
+ for(const r of raw.records){
+  if(r?.evidenceKind!=='observed'||r.competitiveEligible!==false||!learnOutcome(r.outcome))continue;
+  if(r.recordType==='run'){
+   if(!Array.isArray(r.timeline)||r.timeline.length>80||!learnIds(r.finalDeck,230,1))continue;
+   const version=learnText(r.provenance?.captureVersion,40),timeline=[];
+   for(const t of r.timeline){if(typeof t?.won!=='boolean'||learnNum(t.duel,500)==null||learnNum(t.turns,1000)==null)continue;timeline.push({duel:t.duel,turns:t.turns,won:t.won,lpBefore:learnNum(t.lpBeforeHealing),lpAfter:learnNum(t.lpAfterHealing)});}
+   if(!timeline.length)continue;
+   const stable=typeof r.runKey==='string'&&r.runKey.length<=200?r.runKey:typeof r.id==='string'&&r.id.length<=200?r.id:null;
+   const key=await learnDigest(['observed-run',stable,version,r.finalDeck,timeline,r.outcome]);
+   out.push({key,kind:'observed-run',evidence:'observed-run-final-deck-only',gameVersion:version,outcome:r.outcome,deckCount:r.finalDeck.length,timeline,metrics:learnMetrics({summons:r.stats?.monsters_summoned,activations:r.stats?.cards_activated,attacks:r.stats?.attacks_declared,damage:r.stats?.damage_dealt,damageTaken:r.stats?.damage_taken})});
+  }else if(r.recordType==='duel'){
+   const x=chroniclesReview({...raw,records:[r]}).records[0];if(!x)continue;
+   const key=await learnDigest(['observed-duel',x.key,x.runKey,x.version,x.setup,x.outcome]);
+   out.push({key,kind:'observed-duel',evidence:'observed-partial',gameVersion:learnText(x.version,40),outcome:x.outcome,deck:x.setup?{main:x.setup.main,extra:x.setup.extra,ordered:true}:null,relics:x.setup?learnList(x.setup.relics):null,metrics:learnMetrics({...x.metrics,damageTaken:x.metrics.damage_taken})});
+  }
+ }
+ if(!out.length)throw Error('No supported observations');return out;
+}
+/* Revalidate every record from persisted storage. Do not retain arbitrary fields,
+ * and never promote a stored evidence label to a trust decision. */
+function learnStoredRecord(x){
+ const key=learnHash(x?.key),kind=x?.kind;if(!key||!LEARN_KINDS.has(kind))return null;
+ if(kind==='reported-decisions')return coachStoredDecision(x);
+ if(kind==='reported-verifier')return learnVerifierRecord({sourceReplayDigest:key,scenarioDigest:x.scenario,context:x.context,verifier:x.verification,result:{outcome:x.outcome,metrics:x.metrics},ownEvents:x.events});
+ if(kind==='reported-native')return learnExternalRecord({sourceReplayDigest:key,scenarioDigest:x.scenario,context:x.context,verifier:x.verification,result:{outcome:x.outcome,metrics:x.metrics},ownEvents:x.events});
+ const gameVersion=learnText(x.gameVersion,40),deck=x.deck==null?null:learnDeck(x.deck),outcome=learnOutcome(x.outcome),metrics=learnMetrics(x.metrics);
+ if(kind==='native-metadata')return deck&&learnNum(x.decisions,200000)!=null?{key,kind,evidence:'metadata-only',gameVersion,core:learnText(x.core,80),deck,ended:x.ended===true,modded:typeof x.modded==='boolean'?x.modded:null,hasCustomCards:x.hasCustomCards===true,decisions:x.decisions}:null;
+ if(!outcome)return null;
+ if(kind==='observed-duel')return {key,kind,evidence:'observed-partial',gameVersion,outcome,deck,relics:learnList(x.relics),metrics};
+ if(!Array.isArray(x.timeline)||x.timeline.length>80||learnNum(x.deckCount,230)==null)return null;
+ const timeline=[];for(const t of x.timeline){if(typeof t?.won!=='boolean'||learnNum(t.duel,500)==null||learnNum(t.turns,1000)==null)return null;timeline.push({duel:t.duel,turns:t.turns,won:t.won,lpBefore:learnNum(t.lpBefore),lpAfter:learnNum(t.lpAfter)});}
+ return timeline.length?{key,kind,evidence:'observed-run-final-deck-only',gameVersion,outcome,deckCount:x.deckCount,timeline,metrics}:null;
+}
+function learnStorage(){try{return globalThis.localStorage||null;}catch{return null;}}
+function learnCreate(storage=learnStorage(),changed=()=>{}){
+ const s={records:[],conflicts:[],persist:false,prioritize:false,storage,storageStatus:'session',revision:0,changed};
+ try{const raw=storage?.getItem(LEARN_KEY);if(raw&&raw.length<=LEARN_CHARS){const x=JSON.parse(raw);if(x.schemaVersion===LEARN_SCHEMA&&x.persist===true&&Array.isArray(x.records)&&x.records.length<=LEARN_LIMIT){s.persist=true;s.prioritize=x.prioritize===true;s.storageStatus='saved';const seen=new Set();s.records=x.records.map(learnStoredRecord).filter(r=>r&&!seen.has(r.key)&&(seen.add(r.key),true));s.conflicts=(Array.isArray(x.conflicts)?x.conflicts:[]).filter(learnHash).slice(-LEARN_LIMIT);s.records=s.records.filter(r=>!s.conflicts.includes(r.key));}}}catch{s.storageStatus='unavailable';}
+ return s;
+}
+function learnChanged(s){
+ s.revision++;if(s.persist){try{if(!s.storage)throw Error('No storage');const text=JSON.stringify({schemaVersion:LEARN_SCHEMA,persist:true,prioritize:s.prioritize,records:s.records,conflicts:s.conflicts});if(text.length>LEARN_CHARS)throw Error('Evidence budget');s.storage.setItem(LEARN_KEY,text);s.storageStatus='saved';}catch{s.storageStatus='session-fallback';}}
+ else{try{s.storage?.removeItem(LEARN_KEY);}catch{}s.storageStatus='session';}s.changed();
+}
+function learnMerge(s,rows,notify=true){
+ let added=0,duplicate=0,conflict=0,evicted=0;const map=new Map(s.records.map(r=>[r.key,r])),blocked=new Set(s.conflicts);
+ for(const raw of rows){const r=learnStoredRecord(raw);if(!r)continue;if(blocked.has(r.key)){conflict++;continue;}const old=map.get(r.key);if(old){if(learnEq(old,r)){duplicate++;continue;}map.delete(r.key);blocked.add(r.key);conflict++;continue;}map.set(r.key,r);added++;}
+ s.records=[...map.values()];s.conflicts=[...blocked].slice(-LEARN_LIMIT);
+ while(s.records.length>LEARN_LIMIT||JSON.stringify(s.records).length>LEARN_CHARS-10000){s.records.shift();evicted++;}
+ if(notify)learnChanged(s);return {added,duplicate,conflict,evicted};
+}
+function learnPreferences(s,{persist=s.persist,prioritize=s.prioritize}={}){s.persist=persist===true;s.prioritize=prioritize===true;learnChanged(s);}
+function learnClear(s){s.records=[];s.conflicts=[];s.persist=false;s.prioritize=false;learnChanged(s);}
+const learnComparable=x=>x.kind==='reported-native'&&['cpu','deterministic'].includes(x.context.pilot);
+function learnContextKey(x){const {deck,...context}=x;return JSON.stringify(context);}
+function learnSwap(a,b){
+ if(!learnEq(a.extra,b.extra)||a.main.length!==b.main.length)return null;
+ let at=-1;for(let i=0;i<a.main.length;i++)if(a.main[i]!==b.main[i]){if(at>=0)return null;at=i;}
+ return at>=0?{remove:a.main[at],add:b.main[at]}:null;
+}
+// Exact rules + ordered deck context, same scenario, same reported verifier.
+// A positive result from one deck is never evidence against a different deck.
+function learnComparisons(s,current){
+ if(!current?.deck||!current.gameVersion||!current.modVersion||!current.mods||!current.rules||!current.relics)return [];
+ const rows=s.records.filter(learnComparable).filter(r=>{const c=r.context;return c.gameVersion===current.gameVersion&&c.modVersion===current.modVersion&&c.format==='solo-campaign'&&learnEq(c.mods,current.mods)&&learnEq(c.relics,current.relics)&&learnEq(c.rules,current.rules)&&learnEq(c.curses,current.curses);});
+ const groups=new Map();for(const r of rows){const key=learnContextKey(r.context)+'|'+r.verification.version;const g=groups.get(key)||[];g.push(r);groups.set(key,g);}
+ const result=[];
+ for(const group of groups.values()){
+  const baselines=group.filter(r=>learnEq(r.context.deck,current.deck));const variants=new Map();
+  for(const r of group){const swap=learnSwap(current.deck,r.context.deck);if(!swap)continue;const key=JSON.stringify(r.context.deck),old=variants.get(key)||{swap,records:[]};old.records.push(r);variants.set(key,old);}
+  for(const {swap,records} of variants.values()){
+   let pairs=0,better=0,worse=0,ties=0,invalid=0;
+   const scenarios=new Set(baselines.map(r=>r.scenario));for(const scenario of scenarios){const a=baselines.filter(r=>r.scenario===scenario),b=records.filter(r=>r.scenario===scenario);if(!b.length)continue;
+    if(a.length!==1||b.length!==1||a[0].key===b[0].key){invalid++;continue;}const val=o=>o==='win'?2:o==='draw'?1:0;const delta=val(b[0].outcome)-val(a[0].outcome);pairs++;if(delta>0)better++;else if(delta<0)worse++;else ties++;}
+   if(pairs)result.push({...swap,pairs,better,worse,ties,invalid,qualified:pairs>=4&&better>=3&&worse===0&&invalid===0,evidence:'external-report-not-replayed',pilot:group[0].context.pilot,pilotVersion:group[0].context.pilotVersion,core:group[0].context.core,verifierVersion:group[0].verification.version});
+  }
+ }
+ return result.sort((a,b)=>Number(b.qualified)-Number(a.qualified)||b.better-a.better||a.worse-b.worse||b.pairs-a.pairs||a.add-b.add);
+}
+function learnCurrent(context,run,api){
+ const x=currentReviewSetup(context),mods=learnMods(Array.isArray(api?.mods)?api.mods.map(m=>({id:m.id,version:m.version,order:m.order})):null),modVersion=mods?.find(x=>x.id==='duelist-codex')?.version||null;
+ // A campaign's pending curses are not universally exposed. Abstain rather
+ // than invent an empty curse list; a caller must provide known public fields.
+ const curses=learnList(run?.curses||run?.active_curses),modifiers=learnModifiers({challenge:run?.challenge_level,bossRules:run?.boss_rules,rewardRules:run?.reward_rules,cursedRelics:run?.cursed_artifacts,duelCurses:run?.duel_curses,bossCursed:run?.boss_cursed,bossCurse:run?.boss_curse}),rules=modifiers?learnRules({campaign:run?.campaign_rules,deck:run?.deck_rules,modifiers}):null;
+ if(!x?.versionVerified||!mods||!modVersion||!rules||!curses)return null;
+ return {deck:learnDeck({main:x.main,extra:x.extra,ordered:true}),gameVersion:x.version,modVersion,mods,relics:learnList(x.relics),curses,rules};
+}
+function learnPrioritize(plan,context,s,current){
+ if(!s.prioritize||!current||!Array.isArray(plan?.proposals)||!plan.proposals.length||plan.trim)return plan;
+ const reports=learnComparisons(s,current);const proposals=plan.proposals.map((p,i)=>({p,i,match:null}));
+ for(const row of proposals){const r=row.p.remove?.cardId,a=row.p.add?.cardId;if(row.p.kind!=='swap'||row.p.section!=='main'||!r||!a||Number(context.marks?.[r])===1||Number(context.marks?.[a])===-1)continue;
+  // Conflicting reported pilot/core contexts must not be cherry-picked.
+  const all=reports.filter(t=>t.remove===r&&t.add===a);if(all.length&&all.every(t=>t.worse===0&&t.invalid===0))row.match=all.find(t=>t.qualified)||null;
+ }
+ const top=proposals[0],ranked=[...proposals].sort((a,b)=>(b.p.points||0)+(b.match?2:0)-(a.p.points||0)-(a.match?2:0)||a.i-b.i);const chosen=ranked[0];
+ if(!chosen.match)return plan;
+ return {...plan,proposals:ranked.map(x=>x.p),learning:{...chosen.match,changed:chosen!==top,boost:2,scope:'static-candidate-order-only',competitiveEligible:false}};
+}
+function learnSummary(s,current){
+ const counts={nativeMetadata:0,observedRuns:0,observedDuels:0,reportedNative:0,reportedVerifier:0,reportedDecisions:0,reportedDecisionWindows:0,endedReplayMetadata:0,partialReplayMetadata:0},versions=new Map(),notes=[];
+ for(const r of s.records){const k={'native-metadata':'nativeMetadata','observed-run':'observedRuns','observed-duel':'observedDuels','reported-native':'reportedNative','reported-verifier':'reportedVerifier','reported-decisions':'reportedDecisions'}[r.kind];counts[k]++;if(r.kind==='reported-decisions')counts.reportedDecisionWindows+=r.observations;if(r.kind==='native-metadata')counts[r.ended?'endedReplayMetadata':'partialReplayMetadata']++;const version=r.context?.gameVersion||r.gameVersion||'unknown';let row=versions.get(version);if(!row){row={version,nativeMetadata:0,observedRuns:0,observedDuels:0,reportedNative:0,reportedVerifier:0,reportedDecisions:0};versions.set(version,row);}row[k]++;
+  if(r.kind==='observed-run'&&r.timeline.some(t=>t.turns>=12||t.lpBefore!=null&&t.lpAfter!=null&&t.lpAfter-t.lpBefore>=1000))notes.push('review-long-or-damaged-duel');
+  if(r.kind==='observed-duel'&&r.outcome==='loss'&&r.metrics.summons===0)notes.push('review-opening-access');
+  if(['reported-native','reported-verifier'].includes(r.kind)&&r.metrics.recoveries>0)notes.push('reported-recovery-events');
+ }
+ return {counts,versions:[...versions.values()],notes:[...new Set(notes)],comparisons:learnComparisons(s,current),conflicts:s.conflicts.length};
+}
+function learnExport(s,current,{consented=false,includeDecks=false}={}){
+ if(consented!==true)throw Error('Explicit export approval needed');const summary=learnSummary(s,current);
+ // No seeds, source hashes, scenario hashes, raw actions, opponent, names, run IDs,
+ // times or profile identifiers. Deck lists are separately opt-in and may be unique.
+ const versions=new Map();for(const row of summary.versions){const version=safeExportVersion(row.version),found=versions.get(version);if(found){for(const [k,v] of Object.entries(row))if(k!=='version'&&Number.isFinite(v))found[k]=(found[k]||0)+v;}else versions.set(version,{...row,version});}
+ const result={schemaVersion:LEARN_SCHEMA,kind:'codex-learn-anonymous-summary',evidence:'observations-and-reported-comparisons',competitiveEligible:false,summary:{counts:summary.counts,versions:[...versions.values()],notes:summary.notes,conflicts:summary.conflicts},comparisons:summary.comparisons.map(t=>({...(includeDecks?{remove:t.remove,add:t.add}:{}),pairs:t.pairs,better:t.better,worse:t.worse,ties:t.ties,qualified:t.qualified,pilot:t.pilot,evidence:t.evidence})),limitations:['Not a replay or training proof; results are observations or externally supplied reports.','No automatic transmission. No claim that a card caused a result.']};
+ if(includeDecks&&current?.deck)result.currentDeck={main:[...current.deck.main],extra:[...current.deck.extra]};return result;
+}
+function learnUI(root,session,getContext,api,redraw){
+ const it=locale()==='it',s=session.learn,lang=(a,b)=>it?a:b;
+ const panel=el('details','dc-deck-fold dc-learn');panel.open=!!session.learnOpen;
+ panel.addEventListener('toggle',()=>{session.learnOpen=panel.open;});panel.append(el('summary','','Learn · '+lang('Evidenze','Evidence')+' ('+s.records.length+')'));
+ panel.append(el('p','dc-small',lang('Locale e facoltativo. I replay grezzi danno solo metadati; Chronicles riassume risultati. I report di replay completi esterni non sono rieseguiti da Codex. Nessuna causalità o modifica automatica.','Local and optional. Raw replays yield metadata only; Chronicles summarizes results. External complete replay reports are not re-run by Codex. No causal claim or automatic edits.')));
+ const current=()=>learnCurrent(getContext(),api?.state?.()?.run,api),summary=learnSummary(s,current());
+ const grid=el('div','dc-lab-stats');for(const [title,count] of [[lang('Replay (metadati)','Replay metadata'),summary.counts.nativeMetadata],[lang('Run osservate','Observed runs'),summary.counts.observedRuns],[lang('Duelli osservati','Observed duels'),summary.counts.observedDuels],[lang('Report completi esterni','External paired reports'),summary.counts.reportedNative],[lang('Tracce decoder riportate','Reported decoder traces'),summary.counts.reportedVerifier],[lang('Report decisioni visibili','Visible decision reports'),summary.counts.reportedDecisions]]){const box=el('div','dc-lab-stat');box.append(el('strong','',count),el('span','',title));grid.append(box);}panel.append(grid,el('p','dc-small',lang('Replay terminati / parziali: ','Ended / partial replays: ')+summary.counts.endedReplayMetadata+' / '+summary.counts.partialReplayMetadata),el('p','dc-small',lang('Finestre decisionali riportate: ','Reported decision windows: ')+summary.counts.reportedDecisionWindows));
+ const status=el('p','dc-small',session.learnStatus||'');status.setAttribute('role','status');panel.append(status);
+ const row=el('div','dc-lab-import'),input=el('input');input.type='file';input.multiple=true;input.accept='.json,.json.gz,.gz,.ygoreplay,application/json,application/gzip';input.setAttribute('aria-label',lang('File Learn','Learn files'));
+ const add=labButton(lang('Importa in Learn','Import to Learn'),async()=>{if(add.disabled)return;add.disabled=true;const selected=[...(input.files||[])],total={added:0,duplicate:0,conflict:0,evicted:0,failed:0,ignored:Math.max(0,selected.length-100)};try{for(const file of selected.slice(0,100)){try{const m=learnMerge(s,await learnImportRecords(await readReviewFile(file)),false);for(const k of ['added','duplicate','conflict','evicted'])total[k]+=m[k];}catch{total.failed++;}}session.learnStatus=lang('Nuovi ','New ')+total.added+' · '+lang('duplicati ','duplicates ')+total.duplicate+' · '+lang('conflitti ','conflicts ')+total.conflict+' · '+lang('esclusi ','evicted ')+total.evicted+' · '+lang('file non validi ','invalid files ')+total.failed+' · '+lang('oltre limite: ','over limit: ')+total.ignored;learnChanged(s);}finally{add.disabled=false;session.learnOpen=true;if(root.isConnected)redraw();}});row.append(input,add);
+ if(chroniclesAvailable(api)){const sync=labButton(lang('Importa Run Chronicles','Import Run Chronicles'),async()=>{if(sync.disabled)return;sync.disabled=true;try{const raw=await api.command(CHRONICLES_COMMAND,{});if(raw?.error)throw Error('Archive error');const result=learnMerge(s,await learnImportRecords({source:'ygord',mod:'run-chronicles',kind:'campaign-chronicles',schemaVersion:1,records:raw?.records}));session.learnStatus=lang('Nuove osservazioni: ','New observations: ')+result.added+' · '+lang('duplicati: ','duplicates: ')+result.duplicate;}catch{session.learnStatus=lang('Archivio non importabile.','Archive could not be imported.');}finally{sync.disabled=false;session.learnOpen=true;if(root.isConnected)redraw();}});row.append(sync);}panel.append(row,el('p','dc-small',lang('Fino a 100 file per importazione (5 MiB ciascuno), oppure un corpus gzip locale.','Up to 100 files per import (5 MiB each), or a local gzip corpus.')));
+ const checkbox=(label,checked,change)=>{const container=el('label','dc-small'),control=el('input');control.type='checkbox';control.checked=checked;control.addEventListener('change',()=>change(control.checked));container.append(control,document.createTextNode(' '+label));return container;};
+ const update=(key,value)=>{learnPreferences(s,{[key]:value});session.learnOpen=true;redraw();};
+ panel.append(checkbox(lang('Conserva evidenze su questo dispositivo','Keep evidence on this device'),s.persist,x=>update('persist',x)),el('p','dc-small',s.storageStatus==='saved'?lang('Salvato localmente.','Saved locally.'):s.storageStatus==='session-fallback'||s.storageStatus==='unavailable'?lang('Archiviazione non disponibile: solo sessione.','Storage unavailable: session only.'):lang('Solo sessione.','Session only.')));
+ panel.append(checkbox(lang('Applica priorità ai test appaiati e mostra osservazioni nel Coach','Prioritize paired tests and show observations in Coach'),s.prioritize,x=>update('prioritize',x)),el('p','dc-small',lang('Solo scambi già ammessi dal Builder, con almeno 4 scenari appaiati, 3 miglioramenti e nessun peggioramento. Il report esterno non è una verifica locale.','Only already approved Builder candidates, at least 4 paired scenarios, 3 improvements and no regressions. External reports are not locally verified.')));
+ if(!current())panel.append(el('p','dc-small',lang('Contesto completo non disponibile: nessun cambiamento ai consigli.','Complete context unavailable: advice unchanged.')));
+ if(summary.versions.length){const d=el('details','dc-deck-fold');d.append(el('summary','',lang('Versioni separate','Separate versions')));for(const r of summary.versions)d.append(el('p','dc-small',`${r.version} · ${r.nativeMetadata} replay · ${r.observedRuns} run · ${r.observedDuels} duel · ${r.reportedNative} report · ${r.reportedVerifier} trace · ${r.reportedDecisions} decisions`));panel.append(d);}
+ for(const note of summary.notes){const text={'review-long-or-damaged-duel':lang('Da verificare: turni lunghi o danni prima delle cure. Riproduci la partita per distinguere mazzo e pilotaggio.','Investigate long duels or damage before healing. Replay to separate deck and pilot.'),'review-opening-access':lang('Da verificare: sconfitta senza evocazioni registrate. Analizza accesso iniziale e interruzioni.','Investigate a loss with no recorded summons. Inspect opening access and interruptions.'),'reported-recovery-events':lang('Il report contiene recuperi dichiarati: verifica opportunità e risoluzioni nel replay.','The report claims recovery events: inspect opportunities and resolutions in the replay.')}[note];panel.append(el('p','dc-lab-note',text));}
+ const here=currentReviewSetup(getContext());if(here?.versionVerified){const deck={main:here.main,extra:here.extra,ordered:true};const evidence=s.records.filter(x=>['reported-verifier','reported-native'].includes(x.kind)&&x.context.gameVersion===here.version&&learnEq(x.context.deck,deck));if(evidence.length){const d=el('details','dc-deck-fold');d.append(el('summary','',lang('Episodi propri riportati per questo mazzo','Reported own-card episodes for this deck')+' · '+evidence.length));const seen=new Map(),c=getContext();for(const item of evidence)for(const e of item.events){const key=e.cardId+':'+e.kind;const v=seen.get(key)||{cardId:e.cardId,kind:e.kind,count:0};v.count++;seen.set(key,v);}for(const v of [...seen.values()].sort((a,b)=>b.count-a.count).slice(0,12))d.append(el('p','dc-small',`${c?.index?.get(v.cardId)?.name||'#'+v.cardId} · ${{activate:lang('attivazione dichiarata','declared activation'),summon:lang('evocazione confermata','confirmed summon'),draw:lang('pescata','draw'),recover:lang('movimento dal Cimitero','movement from GY'),interrupt:lang('catena negata/disattivata','chain negated/disabled')}[v.kind]} · ${v.count}`));d.append(el('p','dc-small',lang('Questi episodi sono dichiarati dal decoder. Codex non li ha rieseguiti: frequenza non è causalità, nessuna modifica automatica.','These episodes were reported by a decoder. Codex has not replayed them: frequency is not causality and does not change the deck.')));panel.append(d);}}
+ if(summary.comparisons.length){const d=el('details','dc-deck-fold');d.append(el('summary','',lang('Confronti appaiati riportati','Reported paired comparisons')));const c=getContext();for(const t of summary.comparisons.slice(0,8)){const a=c?.index?.get(t.remove)?.name||'#'+t.remove,b=c?.index?.get(t.add)?.name||'#'+t.add;d.append(el('p','dc-small',`${a} → ${b} · ${t.pairs} ${lang('coppie','pairs')} · +${t.better}/−${t.worse} · ${t.qualified?lang('verifica prioritaria','priority test'):lang('campione insufficiente o misto','sparse or mixed sample')}`));}panel.append(d);}
+ const exportBox=el('details','dc-deck-fold');exportBox.append(el('summary','',lang('Contribuisci · Esporta evidenze anonimizzate','Contribute · Export anonymized evidence')),
+ el('p','dc-small',lang('Copia il riepilogo solo se vuoi condividerlo. Niente nomi, ID run, date, seed, dati avversari o replay grezzi. Una lista può essere riconoscibile. Nessun caricamento: copia o salva il riepilogo localmente.','Copy the summary only if you choose to share it. No names, run IDs, dates, seeds, enemy data or raw replays. A deck list may be recognizable. No upload: copy or save the local summary.')));
+ let consent=false,includeDecks=false;const area=el('textarea','dc-lab-export');area.readOnly=true;area.hidden=true;const exporter=labButton(lang('Genera riepilogo','Generate summary'),()=>{try{area.value=JSON.stringify(learnExport(s,current(),{consented:consent,includeDecks}),null,2);area.hidden=false;area.focus();area.select?.();}catch{}});exporter.disabled=true;
+ exportBox.append(checkbox(lang('Voglio generare dati da condividere','I choose to generate shareable data'),false,x=>{consent=x;exporter.disabled=!x;if(!x){area.hidden=true;area.value='';}}),checkbox(lang('Includi ID delle carte del mio mazzo','Include my deck card IDs'),false,x=>{includeDecks=x;area.hidden=true;area.value='';}),exporter,area);panel.append(exportBox);
+ const reset=labButton(lang('Azzera Learn','Reset Learn'),()=>{if(!session.learnConfirm){session.learnConfirm=true;reset.textContent=lang('Conferma azzeramento','Confirm reset');return;}learnClear(s);session.learnStatus=lang('Evidenze cancellate.','Evidence cleared.');session.learnConfirm=false;session.learnOpen=true;redraw();});panel.append(reset,el('p','dc-small',lang('Learn non modifica carte, reliquie, replay o salvataggi del gioco.','Learn never changes cards, relics, replays or game saves.')));root.append(panel);
+}
+function learnEvolutionNote(plan){
+ if(!plan?.learning)return null;const t=plan.learning,it=locale()==='it';return el('p','dc-lab-note',it?`Learn · ${t.pairs} confronti appaiati riportati (+${t.better}/−${t.worse}). ${t.changed?'Priorità tra scambi già validati modificata.':'Conferma la priorità statica.'} Report esterno non rieseguito; nessuna prova di causalità.`:`Learn · ${t.pairs} reported paired comparisons (+${t.better}/−${t.worse}). ${t.changed?'Reordered existing valid candidates.':'Supports static priority.'} External report not replayed; no causal claim.`);
+}
+
+/* Live Coach + Learn. The same Builder graph proposes only conditional lines
+ * anchored to an enabled native action for the currently visible own card.
+ * Prior evidence annotates a matching action; no win-based preference or clicks. */
+const coachActLabel=x=>/^(activate|attiva)(\b|$)/i.test(x||'');
+const coachNormalLabel=x=>/^(normal summon|evoca normalmente|evocazione normale)(\b|$)/i.test(x||'');
+const coachSummonLabel=x=>/^(normal summon|summon|special summon|evoca|evocazione speciale|evocazione normale)(\b|$)/i.test(x||'');
+function coachOwnSource(view,id){
+ // The actual own card must still be visible, catalog-matched and not negated.
+ const sources=[...(view.hand||[]),...(view.own||[]).filter(c=>c.faceUp)].filter(c=>c.id===id);
+ // Inspection gives a code, not a zone/instance. Do not borrow the
+ // availability of a different physical copy with the same code.
+ if(sources.length!==1||!sources[0].card||sources[0].negated)return null;
+ const row=sources[0];
+ return row&&view.inspectedCard?.card&&view.inspectedCard.id===id&&!view.inspectedCard.negated?row:null;
+}
+function coachNativeAction(view,hint=null){
+ if(!view||view.turn==null||view.phase==='?'||!Array.isArray(view.hand)||!Array.isArray(view.own)||!Array.isArray(view.popChoices)||!Array.isArray(view.reactions)||view.returnToSelection||view.prompt||view.reactionPicker?.length||view.otherReactions||view.reactions.length||view.fieldTargetCount>0||view.confirmLabel||!view.popOpen)return null;
+ if(view.fieldSelectedCount>0||view.enemyTurn||!view.ownTurn)return null;
+ const id=view.inspectedCard?.id;if(!id||hint&&hint.cardId!==id)return null;
+ const source=coachOwnSource(view,id);if(!source)return null;
+ const activate=view.popChoices.find(coachActLabel),normal=view.popChoices.find(coachNormalLabel),summon=view.popChoices.find(coachSummonLabel);
+ if(view.popChoices.filter(coachActLabel).length>1||view.popChoices.filter(coachSummonLabel).length>1)return null;
+ // With multiple actions, associate Learn only with the action our hint actually
+ // names; generic native-actions is deliberately not a decision.
+ if(hint){
+  if(activate&&hint.title.startsWith(activate+' · ')&&hint.kind==='offered')return {source,label:activate,event:'activate'};
+  if(summon&&hint.title.startsWith(summon+' · ')&&hint.kind==='offered')return {source,label:summon,event:'summon',normal:!!normal&&summon===normal};
+  return null;
+ }
+ if(activate&&!summon)return {source,label:activate,event:'activate'};
+ if(summon&&!activate)return {source,label:summon,event:'summon',normal:!!normal&&summon===normal};
+ return null;
+}
+function coachDeckCandidates(context,view,provider,edge){
+ const hand=[...view.hand.filter(c=>c.card),...view.own.filter(c=>c.card&&c.faceUp)],visible=countIds(hand.map(c=>c.id)),deckCounts=context.deckCounts||countIds(context.deck.map(c=>c.id));
+ // No deck top, hidden GY, or pile identities. Subtract visible copies only;
+ // the remainder is a possible selected-deck target, not a confirmed Deck card.
+ return effectTargets(provider,context.deck,edge).filter(c=>(deckCounts.get(c.id)||0)>(visible.get(c.id)||0)&&!goalConflict(context,c.id));
+}
+function coachHandTargets(context,view,provider,edge){
+ // Unlike Deck/GY, these hand targets are explicitly visible, catalog matched.
+ return effectTargets(provider,view.hand.filter(c=>c.card&&!c.negated).map(c=>c.card),edge).filter(c=>!goalConflict(context,c.id));
+}
+function coachGyReplaceVisible(view){return [...view.own,...view.enemy].some(c=>c.faceUp&&c.card&&!c.negated&&egGlobalBanish(c.card));}
+function coachTypedLine(view,context,action){
+ if(!context||!action||!Array.isArray(context.deck)||!view.ownTurn||!/^MP[12]$/.test(view.phase)||goalConflict(context,action.source.id))return null;
+ const provider=action.source.card;if(!provider||effectConflict(provider,context.deck))return null;
+ const row=context.getScore?.(provider.id,'deck');if(row&&evMissing(row).length)return null;
+ const edges=effectEdges(provider),gyReplace=coachGyReplaceVisible(view);
+ const fitsWindow=e=>{
+  if(e.material||e.gyTrigger||e.battle)return false;
+  if(action.event==='summon')return action.normal&&e.premise==='normal-summon'||action.normal&&/(?:when|if) this card is (?:normal or special )?summoned[^:]*:\s*(?:you can )?$/.test(e.activationClause||'');
+  // Activation control may be one of several printed effects. Prefer only
+  // independent activation or a typed line whose condition is already visible.
+  return action.event==='activate'&&(e.premise==='activate'||e.kind==='send'&&e.independent||e.handCost&&view.hand.some(c=>c.card&&c.id!==provider.id&&egMain(c.card))||e.premise==='tribute-self'&&action.source.location==='monster'&&action.source.faceUp);
+ };
+ // Actual same printed typed Deck->GY link as Builder materialQuality.
+ if(!gyReplace){
+  const links=gySendPairs(context.deck).filter(l=>l.providerId===provider.id);
+  for(const edge of edges.filter(e=>e.kind==='send'&&fitsWindow(e))){
+   const targets=coachDeckCandidates(context,view,provider,edge).filter(c=>links.some(l=>l.targetId===c.id));
+   const supported=targets.filter(c=>{const kind=links.find(l=>l.targetId===c.id)?.kind;
+    if(kind==='token-material')return !!synchroTokenPayoff(c,context);
+    if(kind==='self-revival'&&/must control a tuner|while you control a tuner/.test(egText(c)))return view.own.some(v=>v.faceUp&&v.card&&!v.negated&&Boolean(egType(v.card)&4096));
+    return !!kind;
+   });
+   if(supported.length){
+    const targets=supported.slice(0,2).map(c=>c.id),payoffs=[...new Set(gyMaterialEndpoints(links.filter(l=>targets.includes(l.targetId)),context.deck,context).filter(x=>x.selectedPayoff&&x.selectedMaterialCopies).map(x=>x.bossId))].slice(0,2);
+    return {kind:'typed-deck-gy',targets,payoffs,targetScope:'selected-deck-only'};
+   }
+  }
+ }
+ for(const edge of edges.filter(e=>e.kind==='summon'&&fitsWindow(e)&&e.zone==='hand')){
+  const targets=coachHandTargets(context,view,provider,edge);
+  if(targets.length)return {kind:'typed-hand-extension',targets:targets.slice(0,2).map(c=>c.id),targetScope:'visible-own-hand'};
+ }
+ for(const edge of edges.filter(e=>['search','summon'].includes(e.kind)&&fitsWindow(e)&&e.zone==='deck')){
+  const targets=coachDeckCandidates(context,view,provider,edge);if(!targets.length)continue;
+  const randomMill=!gyReplace&&/send the top (?:card|[1-9] cards?) of your deck to (?:the |your )?(?:gy|graveyard)/.test(egText(provider));
+  const resources=randomMill?context.deck.filter(c=>gyResourceKind(c)&&((context.deckCounts||countIds(context.deck.map(t=>t.id))).get(c.id)||0)>[...view.hand,...view.own].filter(v=>v.card&&v.id===c.id).length):[];
+  return {kind:edge.kind==='search'?'typed-search':'typed-deck-extension',targets:targets.slice(0,2).map(c=>c.id),targetScope:'selected-deck-only',randomMill:!!resources.length};
+ }
+ // Conditional printed discard reasoning using only the currently visible
+ // own hand, never an assumed opponent or GY identity. Both Builder and
+ // Coach use the same cause-qualified resource graph.
+ if(action.event==='activate'){
+  const handIds=new Set(view.hand.filter(c=>c.card&&!c.negated).map(c=>c.id));
+  const links=cardSemanticDiscardPaths(context.deck).filter(p=>p.providerId===provider.id&&handIds.has(p.targetId));
+  if(links.length)return {kind:'typed-discard',targets:[...new Set(links.map(p=>p.targetId))].slice(0,3),targetScope:'visible-own-hand',discardCause:[...new Set(links.map(p=>p.cause))].join(' / ')};
+ }
+ // Variable-count family summon with distinct printed Material Levels.
+ // Only the visible source's enabled activation is known; exact trigger and
+ // remaining Deck targets are not. Show conditional composition evidence.
+ if(action.event==='activate'&&action.source.location==='monster'&&action.source.faceUp){
+  const semantic=cardSemantic(provider);
+  for(const op of semantic.operations.filter(o=>o.kind==='summon'&&o.event.kind==='synchro-summon'&&o.target?.distinctLevels)){
+   const visible=countIds([...view.hand,...view.own].filter(c=>c.card).map(c=>c.id));
+   const possible=context.deck.filter(c=>(context.deckCounts.get(c.id)||0)>(visible.get(c.id)||0)&&!goalConflict(context,c.id));
+   const targets=cardSemanticSelectedTargets(op,provider,possible);if(targets.length)return {kind:'typed-distinct-levels',targets:targets.slice(0,4).map(c=>c.id),targetScope:'selected-deck-only'};
+  }
+ }
+ return null;
+}
+function coachLineText(line,context,it){
+ const names=line.targets.map(id=>context.index.get(id)?.name||'#'+id).join(' / '),t=(a,b)=>it?a:b;
+ const source=line.targetScope==='visible-own-hand'?t('Mano propria visibile','Visible own hand'):t('Bersagli possibili nella composizione selezionata (non confermati nel Deck)','Possible targets in selected composition (not confirmed in Deck)');
+ const purpose={
+  'typed-deck-gy':t('Setup Cimitero: il grafo del Builder collega il bersaglio al recupero o ai materiali.','GY setup: Builder graph connects the target to recovery or materials.'),
+  'typed-hand-extension':t('Estensione: il grafo trova un partner già visibile.','Extension: the graph finds an already visible partner.'),
+  'typed-search':t('Accesso: ricerca con requisito stampato compatibile.','Access: search with compatible printed requirements.'),
+  'typed-discard':t('Scarto: se stai risolvendo questa clausola, i bersagli visibili hanno un trigger compatibile con costo/effetto.','Discard: if resolving this clause, visible partners have a trigger compatible with cost/effect.'),
+  'typed-distinct-levels':t('Se stai risolvendo il trigger Synchro: possibili Tuner di famiglia con Livelli distinti.','If resolving the Synchro Summon trigger: possible family Tuners with distinct Levels.'),
+  'typed-deck-extension':t('Estensione: evocazione dal Deck con requisito stampato compatibile.','Extension: Deck summon with compatible printed requirements.')
+ }[line.kind];
+ const bonus=line.randomMill?t(' Il mill è casuale, non puoi scegliere la carta inviata.',' The mill is random; the card sent cannot be selected.'):'';
+ const payoff=line.payoffs?.length?t(' Payoff nominali selezionati (evocazione da verificare): ',' Nominal selected payoffs (summon unverified): ')+line.payoffs.map(id=>context.index.get(id)?.name||'#'+id).join(' / ')+'.':'';
+ return purpose+' '+source+': '+names+'.'+bonus+payoff+' '+t('Verifica effetto scelto, costi, lock, maledizioni e bersagli effettivi nel gioco.','Check the chosen effect, costs, locks, curses and actual targets in the game.');
+}
+function coachLearnEvents(view,hint,context,learner,current){
+ if(!learner?.prioritize||!context?.runtimeVersionVerified||!view?.ownTurn)return null;
+ const action=coachNativeAction(view,hint);if(!action)return null;
+ const setup=currentReviewSetup(context),deck=setup&&learnDeck({main:setup.main,extra:setup.extra,ordered:true});if(!deck||!setup.versionVerified)return null;
+ // An incompatible recorded decision must not reappear through the
+ // coarser event counter for the same replay. Summon events without
+ // subtypes cannot distinguish a normal from a special summon.
+ if(action.event==='summon')return null;
+ const withDecisions=new Set((learner.records||[]).filter(r=>r.kind==='reported-decisions').map(r=>r.source));
+ const reported=[];
+ for(const r of learner.records||[]){
+  if(withDecisions.has(r.key))continue;
+  if(!['reported-native','reported-verifier'].includes(r.kind)||!r.verification?.completed||r.verification?.errors!==0||r.verification?.replayedResponses!==r.verification?.expectedResponses||r.context?.gameVersion!==setup.version||r.context?.format!=='solo-campaign'||!learnEq(r.context?.deck,deck))continue;
+  let fit='incomplete';
+  if(r.kind==='reported-native'){
+   if(!current||r.context.modVersion!==current.modVersion||!learnEq(r.context.mods,current.mods)||!learnEq(r.context.rules,current.rules)||!learnEq(r.context.relics,current.relics)||!learnEq(r.context.curses,current.curses))continue;
+   fit='compatible-context';
+  }
+  // Native trace reports count *declared activations* or *confirmed prior
+  // summons*. They are not a recording of this exact legal action state.
+  const count=(r.events||[]).filter(e=>e.cardId===action.source.id&&e.kind===action.event&&e.turn===view.turn).length;
+  if(count)reported.push({fit,count});
+ }
+ if(!reported.length)return null;
+ const complete=reported.filter(r=>r.fit==='compatible-context'),chosen=complete.length?complete:reported.filter(r=>r.fit==='incomplete');
+ return {kind:action.event,scope:complete.length?'compatible-context':'incomplete-context',traces:chosen.length,events:chosen.reduce((n,r)=>n+r.count,0),evidenceKind:'external-reported-action-history',legalStateVerified:false,causal:false};
+}
+function coachLearnText(row,it){
+ const type=row.kind==='activate'?(it?'attivazioni dichiarate':'declared activations'):(it?'evocazioni confermate':'confirmed summons');
+ const scope=row.scope==='compatible-context'?(it?'contesto comparabile riportato':'reported comparable context'):(it?'contesto del replay incompleto':'incomplete replay context');
+ return `Learn · ${it?'Osservazione precedente':'Prior observation'} · ${row.events} ${type} · ${row.traces} ${it?'tracce':'traces'}. ${scope}. `+(it?'Osservazione da decoder esterno, non verifica della scelta attuale o prova di una combo migliore. Nessun cambio di priorità.':'Observation from an external decoder, not verification of the present choice or evidence of a better combo. No priority change.');
+}
+function coachConnectedHint(view,context,lang,learner,current){
+ const base=liveHint(view,context,lang),it=lang==='it';let hint=base;
+ // Source/action attribution is mandatory. Never infer a native legal menu
+ // from a discussion about cards, or alter a chain/selection/battle hint.
+ const action=coachNativeAction(view,base)||((base.rule==='native-actions'&&base.cardId===view?.inspectedCard?.id)?coachNativeAction(view):null);
+ const graph=coachTypedLine(view,context,action);
+ if(graph&&action){
+  const reason=coachLineText(graph,context,it),title=action.label+' · '+action.source.name;
+  hint={...base,kind:'offered',rule:'native-typed-engine',title,reason,cardId:action.source.id,evidenceKind:'visible-ui-option',graphEvidenceKind:'static-hypothesis',graph};
+ }
+ const decision=coachDecisionEvidence(view,hint,context,learner,current);if(decision)return {...hint,learn:decision,learnText:coachDecisionText(decision,it)};
+ const learn=coachLearnEvents(view,hint,context,learner,current);
+ return learn?{...hint,learn,learnText:coachLearnText(learn,it)}:hint;
+}
+
+/* Recorded legal decisions from the external replay harness, not a local
+ * legal oracle. Store only own visible codes, public counts and offered/chosen
+ * action categories. Opposing card IDs, grave/deck contents, ordinals and raw
+ * input are discarded after checking chosen membership. */
+const COACH_DECISION_ACTIONS=new Set(['SELECT_IDLECMD','SELECT_CHAIN','SELECT_BATTLECMD','SELECT_SUMMON','SELECT_SPECIAL_SUMMON','SELECT_MONSTER_SET','SELECT_SPELL_SET','SELECT_POS_CHANGE','SELECT_ACTIVATE','ACTIVATE_CHAIN','DECLINE_CHAIN','TO_EP','TO_BP','TO_M2','SELECT_BATTLE']);
+// Preserve action granularity at import. Do not reinterpret older rows
+// where chain and idle activations or summon subtypes were collapsed.
+const coachDecisionKind=x=>x==='SELECT_ACTIVATE'?'idle-activate':x==='SELECT_SUMMON'?'normal-summon':x==='SELECT_SPECIAL_SUMMON'?'special-summon':null;
+function coachLiveDecisionKind(action){
+ if(action.event==='activate')return 'idle-activate';
+ if(action.normal)return 'normal-summon';
+ return /^(special summon|evocazione speciale|evoca specialmente)\b/i.test(action.label)?'special-summon':null;
+}
+const coachSortIds=x=>[...x].sort((a,b)=>a-b);
+function coachRecordedSnapshot(o){
+ const v=o?.visible,own=v?.own,enemy=v?.opponent,turn=learnNum(o?.turn,1000),phase=LIVE_PHASES[o?.phase];
+ const lp=Array.isArray(v?.lp)&&v.lp.length===2?v.lp.map(x=>learnNum(x)):null;
+ const hand=learnIds(own?.hand,100);if(!turn||!phase||!lp||lp.some(x=>x==null)||!hand)return null;
+ const slots=(x,includeIds=false)=>{
+  if(!Array.isArray(x)||x.length>16)return null;const rows=x.filter(e=>e!==null);
+  if(rows.some(e=>!learnObject(e)||typeof e.faceUp!=='boolean'||includeIds&&(!e.faceUp||!learnCard(e.cardId))))return null;
+  return includeIds?coachSortIds(rows.map(e=>e.cardId)):rows.length;
+ };
+ // A facedown own zone is not reliably matched to the live DOM. Abstain on
+ // that snapshot, not on all other decisions. Opponent hidden IDs never read.
+ const monsters=slots(own.monsters,true),spells=slots(own.spells,true),enemyMonsters=slots(enemy?.monsters),enemySpells=slots(enemy?.spells);
+ if(!monsters||!spells||enemyMonsters==null||enemySpells==null)return null;
+ return {turn,phase,lp,hand:coachSortIds(hand),monsters,spells,enemyMonsters,enemySpells};
+}
+function coachVisibleSnapshot(view){
+ if(!view||view.turn==null||!LIVE_PHASES||!Object.values(LIVE_PHASES).includes(view.phase)||view.hp?.own==null||view.hp?.enemy==null||view.ownHidden||view.own.some(c=>!c.faceUp||!c.card)||view.hand.some(c=>!c.card)||view.ownMonsterCount!==view.own.filter(c=>c.location==='monster').length)return null;
+ return {turn:view.turn,phase:view.phase,lp:[view.hp.own,view.hp.enemy],hand:coachSortIds(view.hand.map(c=>c.id)),monsters:coachSortIds(view.own.filter(c=>c.location==='monster').map(c=>c.id)),spells:coachSortIds(view.own.filter(c=>c.location==='spell').map(c=>c.id)),enemyMonsters:view.enemyMonsters,enemySpells:view.enemyBackRow};
+}
+const coachDecisionIdentity=o=>o&&COACH_DECISION_ACTIONS.has(o.action)&&learnNum(o.optionOrdinal,500)!=null&&(o.cardId==null||learnCard(o.cardId))?{action:o.action,cardId:o.cardId??null,optionOrdinal:o.optionOrdinal}:null;
+function coachDecisionRows(x){
+ const source=learnHash(x?.sourceReplayDigest),gameVersion=learnText(x?.gameVersion,40),core=learnText(x?.core,80),expected=learnNum(x?.expectedResponses,200000),replayed=learnNum(x?.replayedResponses,200000);
+ if(!source||!gameVersion||!core||x.completed!==true||!expected||replayed!==expected||!Array.isArray(x.observations)||x.observations.length>2000)return null;
+ const rows=[],used=new Set();let unmatched=0;
+ for(const o of x.observations){
+  const index=learnNum(o.responseIndex,200000);if(index==null||index>=replayed||used.has(index)||!['SELECT_IDLECMD','SELECT_CHAIN','SELECT_BATTLECMD'].includes(o.prompt)||!Array.isArray(o.legalOptions)||o.legalOptions.length<1||o.legalOptions.length>128)return null;used.add(index);
+  const options=o.legalOptions.map(coachDecisionIdentity),chosen=coachDecisionIdentity(o.chosen);if(options.some(x=>!x)||!chosen||!options.some(v=>learnEq(v,chosen))||new Set(options.map(v=>v.optionOrdinal)).size!==options.length)return null;
+  const snapshot=coachRecordedSnapshot(o);
+  if(!snapshot||o.prompt!=='SELECT_IDLECMD'||!/^MP[12]$/.test(snapshot.phase)){unmatched++;continue;}
+  // Duplicate options on one card may be alternate effects. Collapse them to
+  // the available category, so no exact effect/ordinal is inferred.
+  for(const opt of options){const kind=coachDecisionKind(opt.action);if(!kind||!opt.cardId)continue;
+   if(![...snapshot.hand,...snapshot.monsters,...snapshot.spells].includes(opt.cardId))continue;
+   // A single prompt may expose several effects on the same card.
+   if(options.filter(v=>v.cardId===opt.cardId&&coachDecisionKind(v.action)===kind).length!==1)continue;
+   const key=kind+':'+opt.cardId;
+   rows.push({responseIndex:index,key,cardId:opt.cardId,kind,chosen:coachDecisionKind(chosen.action)===kind&&chosen.cardId===opt.cardId,snapshot});
+  }
+ }
+ return {source,gameVersion,core,expected,replayed,observations:x.observations.length,unmatched,rows};
+}
+async function coachImportDecisions(raw){
+ if(!Array.isArray(raw?.records)||!raw.records.length||raw.records.length>LEARN_LIMIT)throw Error('Invalid visible decision report');
+ const out=[];for(const x of raw.records){const v=coachDecisionRows(x);if(!v)throw Error('Malformed decision record or invalid chosen option');const key=await learnDigest(['reported-decisions',v.source]);out.push({key,kind:'reported-decisions',evidence:'external-recorded-decisions-not-replayed-locally',...v});}return out;
+}
+function coachStoredDecision(x){
+ const key=learnHash(x?.key),source=learnHash(x?.source),gameVersion=learnText(x?.gameVersion,40),core=learnText(x?.core,80),expected=learnNum(x?.expected,200000),replayed=learnNum(x?.replayed,200000),observations=learnNum(x?.observations,2000),unmatched=learnNum(x?.unmatched,2000);
+ if(!key||!source||!gameVersion||!core||!expected||replayed!==expected||observations==null||unmatched==null||unmatched>observations||!Array.isArray(x.rows)||x.rows.length>10000)return null;
+ const rows=[],keys=new Set();for(const r of x.rows){
+  const cardId=r?.cardId,kind=r?.kind,index=learnNum(r?.responseIndex,200000),v=r?.snapshot,turn=learnNum(v?.turn,1000),phase=Object.values(LIVE_PHASES).includes(v?.phase)?v.phase:null,hand=learnIds(v?.hand,100),monsters=learnIds(v?.monsters,16),spells=learnIds(v?.spells,16),enemyMonsters=learnNum(v?.enemyMonsters,16),enemySpells=learnNum(v?.enemySpells,16),lp=Array.isArray(v?.lp)&&v.lp.length===2?v.lp.map(n=>learnNum(n)):null;
+  if(!learnCard(cardId)||!['activate','summon','idle-activate','normal-summon','special-summon'].includes(kind)||typeof r.chosen!=='boolean'||index==null||index>=replayed||!turn||!phase||!hand||!monsters||!spells||enemyMonsters==null||enemySpells==null||!lp||lp.some(n=>n==null)||![...hand,...monsters,...spells].includes(cardId))return null;
+  const rowKey=kind+':'+cardId,uniqueKey=index+':'+rowKey;if(keys.has(uniqueKey))return null;keys.add(uniqueKey);
+  rows.push({responseIndex:index,key:rowKey,cardId,kind,chosen:r.chosen,snapshot:{turn,phase,lp,hand:coachSortIds(hand),monsters:coachSortIds(monsters),spells:coachSortIds(spells),enemyMonsters,enemySpells}});
+ }
+ return {key,kind:'reported-decisions',evidence:'external-recorded-decisions-not-replayed-locally',source,gameVersion,core,expected,replayed,observations,unmatched,rows};
+}
+function coachDecisionEvidence(view,hint,context,learner,current){
+ const action=coachNativeAction(view,hint),snapshot=coachVisibleSnapshot(view),setup=currentReviewSetup(context);
+ if(!learner?.prioritize||!action||!snapshot||!setup?.versionVerified||!view.ownTurn)return null;
+ const deck=learnDeck({main:setup.main,extra:setup.extra,ordered:true});if(!deck)return null;
+ const records=learner.records||[];let matched=0,chosen=0,traces=0,complete=0;
+ for(const r of records){if(r.kind!=='reported-decisions'||r.gameVersion!==setup.version)continue;
+  // Sidecar alone lacks exact setup; require one matching complete trace.
+  const tracesForSource=records.filter(t=>['reported-native','reported-verifier'].includes(t.kind)&&t.key===r.source&&t.context?.gameVersion===r.gameVersion&&t.context?.core===r.core&&t.context?.format==='solo-campaign'&&t.verification?.completed===true&&t.verification?.errors===0&&t.verification?.replayedResponses===r.replayed&&t.verification?.expectedResponses===r.expected&&learnEq(t.context.deck,deck));if(tracesForSource.length!==1)continue;
+  const trace=tracesForSource[0];if(trace.kind==='reported-native'&&(!current||trace.context.modVersion!==current.modVersion||!learnEq(trace.context.mods,current.mods)||!learnEq(trace.context.relics,current.relics)||!learnEq(trace.context.curses,current.curses)||!learnEq(trace.context.rules,current.rules)))continue;
+  const kind=coachLiveDecisionKind(action);
+  if(!kind||!/^MP[12]$/.test(snapshot.phase))continue;
+  const same=r.rows.filter(o=>o.cardId===action.source.id&&o.kind===kind&&learnEq(o.snapshot,snapshot));if(!same.length)continue;
+  traces++;matched+=same.length;chosen+=same.filter(o=>o.chosen).length;if(trace.kind==='reported-native')complete++;
+ }
+ if(!matched)return null;
+ return {traces,matched,chosen,scope:complete===traces?'compatible-context':'incomplete-context',evidenceKind:'external-recorded-visible-decisions',legalStateVerified:false,causal:false};
+}
+function coachDecisionText(row,it){return it?`Learn · Osservazione precedente · ${row.chosen}/${row.matched} scelte dello stesso tipo in ${row.traces} tracce con quadro visibile parzialmente corrispondente; ${row.scope==='compatible-context'?'contesto comparabile riportato':'contesto incompleto'}. Non è la stessa finestra legale verificata: nessuna priorità o mossa automatica.`:`Learn · Prior observation · ${row.chosen}/${row.matched} same-type choices in ${row.traces} traces with a partial visible-state match; ${row.scope==='compatible-context'?'reported comparable context':'incomplete context'}. Not the same verified legal decision window; no priority change or automatic action.`;}
+
+/* Path advisor v1.1.0. All inputs are sanitized from the visible route cards.
+   No opponent identity, opponent deck, reward prediction or action commands. */
+const pathArray=x=>Array.isArray(x)?x:[];
+const pathNorm=x=>String(x??'').normalize('NFKC').toLowerCase().trim();
+const pathType=c=>Number(c?.data?.type)||0;
+const PATH_EXTRA=64|8192|8388608|67108864;
+const ATTRS=new Set(['light','dark','earth','wind','water','fire','divine']);
+const RACES=new Set(['aqua','beast','beast-warrior','cyberse','dinosaur','divine-beast','dragon','fairy','fiend','fish','illusion','insect','machine','plant','psychic','pyro','reptile','rock','sea serpent','spellcaster','thunder','warrior','winged beast','wyrm','zombie']);
+const FAMILIES=Object.freeze({harpie:'harpie',gravekeeper:'gravekeeper',darkmagician:'dark magician',exodia:'forbidden one',darkscorpion:'dark scorpion',guardian:'guardian',goblin:'goblin',magician:'magician',jar:'jar',book:'book',sword:'sword',shield:'shield',cyber:'cyber',chaos:'chaos',archfiend:'archfiend',toon:'toon',amazoness:'amazoness',ninja:'ninja',ojama:'ojama'});
+const MECHANICS=Object.freeze({fusion:c=>Boolean(pathType(c)&64)||/fusion summon/.test(pathNorm(c.desc)),ritual:c=>Boolean(pathType(c)&128)||/ritual summon/.test(pathNorm(c.desc)),synchro:c=>Boolean(pathType(c)&8192),xyz:c=>Boolean(pathType(c)&8388608),link:c=>Boolean(pathType(c)&67108864),summon:c=>/special summon/.test(pathNorm(c.desc)),search:c=>/add.{0,150}from (?:your |the )?deck to (?:your |the )?hand/.test(pathNorm(c.desc)),graveyard:c=>/graveyard|\bgy\b/.test(pathNorm(c.desc)),draw:c=>/draw (?:\d+|one|two|three|a) cards?/.test(pathNorm(c.desc)),burn:c=>/inflict.{0,80}damage/.test(pathNorm(c.desc)),heal:c=>/(?:gain|increase|recover).{0,70}(?:\bLP\b|life points)/i.test(c.desc||''),negation:c=>/negate.{0,80}(?:activation|effect|summon)/.test(pathNorm(c.desc)),destruction:c=>/destroy/.test(pathNorm(c.desc)),bounce:c=>/return.{0,100}to.{0,40}hand/.test(pathNorm(c.desc)),banish:c=>/banish/.test(pathNorm(c.desc)),discard:c=>/discard/.test(pathNorm(c.desc)),control:c=>/(?:take|gain|switch|change) control/.test(pathNorm(c.desc)),tribute:c=>/tribute summon/.test(pathNorm(c.desc)),spell_counter:c=>/spell counter/.test(pathNorm(c.desc)),token:c=>/token/.test(pathNorm(c.desc)),pierce:c=>/piercing battle damage/.test(pathNorm(c.desc)),direct:c=>/attack directly|direct attack/.test(pathNorm(c.desc)),gambling:c=>/coin toss|toss a coin|roll a (?:six-sided )?die|dice roll/.test(pathNorm(c.desc)),spirit:c=>Boolean(pathType(c)&512),union:c=>Boolean(pathType(c)&1024),equip:c=>Boolean(pathType(c)&262144),field:c=>Boolean(pathType(c)&524288),normal_trap:c=>Boolean(pathType(c)&4)&&!(pathType(c)&(131072|1048576)),normal_spell:c=>Boolean(pathType(c)&2)&&!(pathType(c)&(128|65536|131072|262144|524288)),normal:c=>Boolean(pathType(c)&1)&&Boolean(pathType(c)&16),effect:c=>Boolean(pathType(c)&1)&&Boolean(pathType(c)&32),flip:c=>Boolean(pathType(c)&2097152),continuous:c=>Boolean(pathType(c)&131072),quick_counter:c=>Boolean(pathType(c)&(65536|1048576)),spell:c=>Boolean(pathType(c)&2),trap:c=>Boolean(pathType(c)&4),lowlevel:c=>Boolean(pathType(c)&1)&&Number(c.level)>0&&Number(c.level)<=2,midlevel:c=>Boolean(pathType(c)&1)&&Number(c.level)>=3&&Number(c.level)<=4,highlevel:c=>Boolean(pathType(c)&1)&&Number(c.level)>=5&&Number(c.level)<=6,toplevel:c=>Boolean(pathType(c)&1)&&Number(c.level)>=7});
+function categoryPredicate(key){const k=pathNorm(key);if(!k)return null;
+ if(ATTRS.has(k))return c=>Boolean(pathType(c)&1)&&pathNorm(c.attribute)===k;
+ if(RACES.has(k))return c=>Boolean(pathType(c)&1)&&pathNorm(c.race)===k;
+ if(Object.hasOwn(MECHANICS,k))return MECHANICS[k];
+ if(Object.hasOwn(FAMILIES,k)){const family=FAMILIES[k];return c=>pathNorm(c.name).split(/\s+/).includes(family)||pathNorm(c.name).startsWith(family+' ')||pathNorm(c.name)===family||pathNorm(c.name).endsWith(' '+family)||pathNorm(c.desc).includes('"'+family+'"');}
+ return null;
+}
+function pathDistinct(cards){return [...new Map(pathArray(cards).filter(Boolean).map(c=>[c.id,c])).values()];}
+function categoryAdvice(key,context){
+ const match=categoryPredicate(key);if(!match)return {points:0,known:false,deckMatches:0,signatureMatches:0};
+ const chosen=pathDistinct(context.deck),signature=pathDistinct(context.signature),deckMatches=chosen.filter(match).length,signatureMatches=signature.filter(match).length;
+ // Counts indicate fit, not the exact shop category generator, which other mods can override.
+ const ratio=chosen.length?deckMatches/chosen.length:0;
+ const points=deckMatches||signatureMatches?Math.min(5,Math.round(ratio*4)+Math.min(2,signatureMatches)+(deckMatches>0?1:0)):0;
+ return {known:true,points,deckMatches,signatureMatches};
+}
+function packAdvice(packId,context){
+ const pack=context.routeCatalog?.packs?.get(String(packId));if(!pack)return {points:0,known:false};
+ const p=analyzePack(pack,context);if(!p)return {points:0,known:false};
+ const denominator=Math.max(1,p.possibleCards);
+ const density=Math.min(1,(p.favorites+p.suggested+0.25*p.conditional)/denominator);
+ // No actual pulls, only the distinct catalog candidates. Scores saturate to avoid favouring giant boosters blindly.
+ const points=Math.min(10,Math.round(Math.min(5,p.favorites*2)+Math.min(3,p.suggested)+Math.min(1,p.conditional*.25)+Math.min(2,density*6)));
+ return {known:true,points,packId:p.packId,name:p.name,possibleCards:p.possibleCards,favorites:p.favorites,suggested:p.suggested,conditional:p.conditional,top:p.top};
+}
+function relicAdvice(relicId,context){
+ const raw=context.routeCatalog?.artifacts?.[relicId],info=context.routeCatalog?.artifactInfo?.[relicId];
+ const shared=shopRelicAdvice(String(relicId),context);
+ // AIO can expose raw text plus a verified fingerprint without artifactInfo.
+ // Reuse the audited shop rule rather than treating it as unknown in routes.
+ if(!raw||(!info&&!shared?.known))return {points:0,known:false};
+ const r={key:String(relicId),name:String(Array.isArray(raw)?raw[0]:raw.name||''),description:String(Array.isArray(raw)?raw[2]:raw.description||''),info:info||{},fusionRecipe:pathArray(context.routeCatalog?.fusionMaterials?.[relicId]?.pieces)};
+ if(pathArray(context.relics).some(x=>x.key===r.key))return {known:true,points:0,alreadyOwned:true,name:r.name};
+ const deck=pathDistinct(context.deck),matches=deck.map(c=>({id:c.id,...relicMatches(c,r,context)}));
+ const positive=matches.filter(m=>m.statPoints>0),conditional=matches.filter(m=>m.conditionalPoints>0),negative=matches.filter(m=>m.penalty>0),signature=pathDistinct(context.signature).filter(c=>relicMatches(c,r,context).statPoints>0);
+  const sharedMatches=(shared?.conditionalMatches||[]).filter(row=>row.graph.status==='conditional');
+  const points=shared?.points||0; // Single strategic scale: shop and route use the same selected-deck evidence.
+ return {known:true,assessment:shared?.assessment||'not-assessed',points,name:r.name,matches:positive.length,conditionalMatches:Math.max(conditional.length,sharedMatches.length),signatureMatches:signature.length,penalties:negative.length,cardIds:positive.slice(0,5).map(x=>x.id),conditionalEvidence:[...conditional.map(x=>({cardId:x.id,graph:x.graph})),...sharedMatches.map(x=>({cardId:x.cardId,graph:x.graph}))].slice(0,5),fusionRecipe:r.fusionRecipe};
+}
+function riskAdvice(curses,context,publicRun){
+ const deck=context.deck.filter(Boolean),lp=Number(publicRun?.lp),low=Number.isFinite(lp)&&lp>0&&lp<3000;
+ const special=deck.filter(c=>pathType(c)&PATH_EXTRA||MECHANICS.summon(c)).length,search=deck.filter(MECHANICS.search).length,spell=deck.filter(MECHANICS.spell).length,trap=deck.filter(MECHANICS.trap).length,monsters=deck.filter(c=>pathType(c)&32).length,relicCount=pathArray(context.relics).length;
+ const out=[];let total=0;
+ for(const c of pathArray(curses)){
+  const key=String(c.key),count=Math.max(1,Math.min(8,Number(c.count)||1));const raw=context.routeCatalog?.curses?.[key];const desc=Array.isArray(raw)?String(raw[1]||''):'';
+  let risk=raw?2:1,reason='generic';
+  if(key==='no_specials'){risk=special?Math.min(14,6+special):0;reason='special';}
+  else if(key==='miller'){risk=deck.length<30?7:4;reason='deck';}
+  else if(key==='junk'){risk=deck.length<30?5:3;reason='deck';}
+  else if(key==='drain'){risk=lp>0&&lp<=2000?0:lp<3500?4:2;reason='low-lp';}
+  else if(key==='ashen_droll'&&search>0){risk=Math.min(9,4+search);reason='search';}
+  else if(key==='relic_seal'){risk=relicCount?Math.min(8,3+relicCount):0;reason='relics';}
+  else if(key==='relic_mirror'){risk=relicCount?Math.min(7,2+relicCount):0;reason='relics';}
+  else if(key==='spell_jammer'&&spell>0){risk=Math.min(8,2+Math.ceil(spell/3))+(low?2:0);reason='spell';}
+  else if(key==='trap_jammer'&&trap>0){risk=Math.min(8,2+Math.ceil(trap/3))+(low?2:0);reason='trap';}
+  else if(key==='monster_jammer'){risk=monsters?Math.min(8,2+Math.ceil(monsters/4))+(low?2:0):0;reason='monster';}
+  else if(['tax','drain','exposed'].includes(key)&&low){risk=6;reason='low-lp';}
+  else if(key==='fireproof_vest'&&deck.some(MECHANICS.burn)){risk=6;reason='burn';}
+  else if(key==='effect_reverser'&&deck.some(c=>MECHANICS.burn(c)||MECHANICS.heal(c))){risk=8;reason='burn-heal';}
+  else if(key==='no_recovery'&&deck.some(MECHANICS.heal)){risk=5;reason='heal';}
+  else if(key==='short_handed'){risk=6;reason='opening';}
+  else if(key==='tribute_payment'&&deck.some(MECHANICS.tribute)){risk=6;reason='tribute';}
+  const points=Math.min(20,risk*count);total+=points;out.push({key,name:c.name||'',description:desc,known:Boolean(raw),count,points,reason});
+ }
+ return {points:Math.min(40,total),details:out};
+}
+function scorePath(path,context,publicRun={}){
+ const category=path.reward.category?categoryAdvice(path.reward.category.key,context):null;
+ const pack=path.reward.pack?packAdvice(path.reward.pack.key,context):null;
+ const relic=path.reward.relic?relicAdvice(path.reward.relic.key,context):null;
+ const risk=riskAdvice(path.curses,context,publicRun);
+ const goal=path.goalFit;
+ let fit=(category?.points||0)+(pack?.points||0)+(relic?.points||0);
+ if(goal){
+  // A single visible curse can hurt both strategies. Count the higher
+  // estimate only once and keep unrelated baseline risk in the total.
+  const overlap=risk.details.filter(c=>['short_handed',...(goal.goal==='burn'?['effect_reverser','fireproof_vest','rain_of_mercy']:goal.goal==='deckout'?['miller','time_limit']:[])].includes(c.key)).reduce((n,c)=>n+c.points,0);
+  risk.points+=Math.max(0,goal.risk-overlap);
+  fit+=goal.fit;
+ }
+ return {goal,position:path.position,revealed:path.revealed,boss:path.boss,visibleReward:path.reward,fit,risk:risk.points,score:fit-risk.points,knownReward:Boolean(goal?.fit||category?.known||pack?.known||relic?.known),riskDetails:risk.details,category,pack,relic,evidenceKind:'static-hypothesis'};
+}
+function rankPaths(paths,context,publicRun={}){
+ const list=pathArray(paths).map(p=>{try{return scorePath(p,context,publicRun)}catch(error){console.warn('Codex route fit unavailable',p.position,error?.message);return {position:p.position,visibleReward:p.reward,fit:0,risk:0,score:0,knownReward:false,riskDetails:[],category:null,pack:null,relic:null,goal:p.goalFit,evidenceKind:'unavailable'};}}).sort((a,b)=>Number(!!a.goal?.blocked)-Number(!!b.goal?.blocked)||b.score-a.score||b.fit-a.fit||a.position-b.position);
+ // A recommendation requires public evidence with positive expected fit or an own-plan risk difference; never use concealed identity.
+ const meaningful=list.some(x=>x.knownReward&&x.fit>0)||new Set(list.map(x=>x.risk)).size>1;
+ const best=meaningful&&list.length>1&&!list[0].goal?.blocked&&(list[1].goal?.blocked||list[0].score>list[1].score)?list[0].position:null;
+ return {list,best,meaningful,tie:!best&&!list[0]?.goal?.blocked&&meaningful&&list.length>1&&list[0].score===list[1].score};
+}
+function makeRouteExport(context,ranked,publicRun={},mods=[]){
+ const records=ranked.list.map(p=>({id:`path:${context.runRef||'unidentified-run'}:${context.loop}:${context.round}:${p.position}`,...p,evidenceKind:'static-hypothesis'}));
+ return {schemaVersion:1,source:'ygord',mod:'duelist-codex',modVersion:'1.4.0',buildFlag:CODEX_BUILD_FLAG,gameVersion:context.gameVersion,createdAt:new Date().toISOString(),kind:'path-advice',context:{runtimeVersionVerified:context.runtimeVersionVerified,compatibilityTarget:context.compatibilityTarget,runRef:context.runRef,characterIndex:context.characterIndex,variant:context.variant,round:context.round,loop:context.loop,deckIds:context.deckIds,relics:context.relics.map(x=>x.key),publicLp:Number(publicRun.lp)||null,publicCoins:Number(publicRun.coins)||0,mods:pathArray(mods).map(x=>({id:x.id,version:x.version})),coverage:'visible encounter reward and curse definitions only; no concealed opponent identity, no win-rate prediction'},records};
+}
+
+/* Native route screen hooks, read-only. Only rewards actually rendered in native tiles are scored. */
+const ROUTE_REQUEST='duelist-codex:request-context:v1';
+function routeBridge(){let answer=null;document.dispatchEvent(new CustomEvent(ROUTE_REQUEST,{detail:{accept(value){answer=value;}}}));return answer;}
+function visible(node,stop){if(!node)return false;for(let n=node;n;n=n.parentElement){if(n.hidden||n.getAttribute('aria-hidden')==='true'||n.style?.display==='none'||n.style?.visibility==='hidden')return false;if(typeof getComputedStyle==='function'){const s=getComputedStyle(n);if(s?.display==='none'||s?.visibility==='hidden')return false;}if(n===stop)break;}return true;}
+function visiblePath(node,opponent={}){
+ const r=opponent?.reward||{},reward={},category=node.querySelector('.shop-category b'),categoryHost=category?.closest('[data-category]'),pack=node.querySelector('.encounter-pack[data-pack]'),relic=node.querySelector('.route-relic-chip[data-relic]');
+ // Native desktop & mobile render the public reward keys as data attributes.
+ // Use these even if a mod's decorate hook was skipped or delivered stale metadata.
+ if(visible(category,node)&&category.textContent.trim()){
+   const key=categoryHost?.dataset.category||r.category;
+   if(key)reward.category={key:String(key),label:category.textContent.trim()};
+ }
+ if(visible(pack,node)&&pack.dataset.pack){
+   const label=r.pack===pack.dataset.pack&&r.packName||pack.getAttribute('aria-label')?.replace(/^Inspect\s+|\s+pack contents$/gi,'')||pack.textContent.trim().slice(0,160);
+   reward.pack={key:String(pack.dataset.pack),label:String(label||pack.dataset.pack)};
+ }
+ if(visible(relic,node)&&relic.dataset.relic&&relic.getAttribute('aria-label')){
+   const label=r.relic===relic.dataset.relic&&r.relicName||relic.getAttribute('aria-label').replace(/^Shop relic:\s*/i,'');
+   reward.relic={key:String(relic.dataset.relic),label:String(label)};
+ }
+ const curses=[...node.querySelectorAll('.opponent-curses [data-curse]')].filter(n=>visible(n,node)).map(n=>({key:n.dataset.curse,count:Number(n.dataset.count)||1,name:n.getAttribute('aria-label')||n.dataset.curse}));
+ return {reward,curses,boss:Boolean(opponent?.boss),revealed:Boolean(opponent?.revealed)};
+}
+function pathStrings(it){return it?{header:'Consiglio percorso',title:'Percorso',best:'Consigliato',tie:'Percorsi equivalenti',neutral:'Nessuna preferenza dai dati visibili',single:'Un solo percorso disponibile',note:'Consiglio indicativo, non probabilità di vittoria. Nessuna scelta automatica.',boost:'Bonus negozio',pack:'Busta garantita dopo vittoria',relic:'Reliquia disponibile in negozio, non gratuita',unknown:'Compatibilità non valutabile',matches:'carte del mazzo compatibili',signature:'carte del personaggio',favorites:'preferite',suggested:'consigliate',conditional:'condizionali',possible:'possibili nel catalogo; nessuna pescata garantita',owned:'Già posseduta',fit:'Compatibilità',risk:'Rischio',curse:'Maledizioni visibili',noRisk:'Nessun rischio specifico identificato'}:{header:'Route advisor',title:'Route',best:'Recommended',tie:'Routes tied',neutral:'No preference from visible data',single:'Only one route available',note:'Indicative advice, not a win probability. No automatic choices.',boost:'Shop boost',pack:'Guaranteed pack after victory',relic:'Relic offered in shop, not free',unknown:'Fit unavailable',matches:'matching deck cards',signature:'character cards',favorites:'favorites',suggested:'suggested',conditional:'conditional',possible:'possible catalog cards; no guaranteed pull',owned:'Already owned',fit:'Fit',risk:'Risk',curse:'Visible curses',noRisk:'No specific risk identified'};}
+function pathReasonRows(result,l){const out=[];const {visibleReward:r,category:c,pack:p,relic:a}=result;
+ if(result.goal?.note)out.push('Expedition · '+result.goal.note);
+ if(r.category)out.push(`${l.boost}: ${r.category.label} — ${c?.known?`${c.deckMatches} ${l.matches}; ${c.signatureMatches} ${l.signature}`:l.unknown}`);
+ if(r.pack)out.push(`${l.pack}: ${r.pack.label} — ${p?.known?`${p.favorites} ★, ${p.suggested} ✦, ${p.conditional} ◇ / ${p.possibleCards} ${l.possible}`:l.unknown}`);
+ if(r.relic)out.push(`${l.relic}: ${r.relic.label} — ${a?.alreadyOwned?l.owned:a?.known&&!['not-assessed','partial-unscored','changed-definition'].includes(a.assessment)?`${a.matches} ${l.matches} · ${a.conditionalMatches||0} ${l.conditional}`:l.unknown}`);
+ if(result.riskDetails.length)for(const risk of result.riskDetails)out.push(`${l.curse}: ${risk.name||risk.key} × ${risk.count} · ${l.risk} ${risk.points}${risk.description?` — ${risk.description}`:''}`);
+ else out.push(l.noRisk);return out;}
+function mergeGoals(paths){
+ let reply=null;
+ const visible=paths.map(p=>({position:p.position,categoryKey:p.reward.category?.key,category:p.reward.category?.label,
+  pack:p.reward.pack?.key,relic:p.reward.relic?.key,curses:p.curses.map(c=>({key:c.key,count:c.count}))}));
+ document.dispatchEvent(new CustomEvent('codex-expedition:visible-routes:v2',{detail:{paths:visible,accept(value){if(value?.schema===2)reply=value;}}}));
+ if(!reply)return false;
+ if(Object.hasOwn(EXPEDITION_GOALS,reply.goal)&&Array.isArray(reply.rows))for(const p of paths){
+  const r=reply.rows.find(x=>x?.position===p.position);
+  if(!r||!Number.isFinite(r.fit)||!Number.isFinite(r.risk))continue;
+  p.goalFit={goal:reply.goal,fit:Math.max(0,Math.min(12,r.fit)),risk:Math.max(0,Math.min(40,r.risk)),blocked:r.blocked===true,note:String(r.note||'').slice(0,300)};
+ }
+ return true;
+}
+function compactExpeditionGoal(paths,tiles){let capable=false,choice=null;document.dispatchEvent(new CustomEvent('codex-expedition:compact-route:v1',{detail:{accept(value){capable=value===true;}}}));if(!capable)return false;
+ const visiblePaths=paths.filter(p=>{const start=tiles[p.position-1]?.querySelector('[data-do="start"]');return visible(start,tiles[p.position-1])&&!start.disabled&&!start.hasAttribute('disabled')&&start.getAttribute('aria-disabled')!=='true';}).map(p=>({position:p.position,category:p.reward.category?.label??null,categoryKey:p.reward.category?.key??null,pack:p.reward.pack?.key??null,relic:p.reward.relic?.key??null}));
+ document.dispatchEvent(new CustomEvent('codex-expedition:route-choice:v1',{detail:{paths:visiblePaths,accept(value){if(value?.schema===1)choice=value.best;}}}));return visiblePaths.some(p=>p.position===choice);
+}
+function clearRouteMark(tile){tile.querySelectorAll('.dc-route-hint,.dc-route-mark,.dc-route-help').forEach(x=>x.remove());for(const host of tile.querySelectorAll('.dc-route-marker-host,.dc-route-marker-anchor'))host.classList.remove('dc-route-marker-host','dc-route-marker-anchor');}
+function addRouteMark(tile,result,l,{best=false,tied=false,meaningful=false}={}){
+ const start=tile?.querySelector('[data-do="start"]');if(!visible(start,tile)||start.disabled||start.hasAttribute('disabled')||start.getAttribute('aria-disabled')==='true')return;
+ const known=result.knownReward||result.riskDetails.length>0;
+ const label=known?(result.score>0?'+':'')+String(result.score):'?';
+ const reward=tile.querySelector('.reward.shop-category'),relic=reward?.querySelector('.route-relic-chip[data-relic]');
+ const anchor=visible(relic,tile)?relic:visible(reward,tile)?reward:start;
+ // Never nest an interactive badge inside a native action. Where a safe
+ // reward container exists, the same icon doubles as the details trigger.
+ const canExplain=anchor!==start&&!reward.closest('button,a,[role="button"]')&&typeof tile.ownerDocument.createElement('div').showPopover==='function';
+ const marker=el(canExplain?'button':'span',`dc-route-mark ${best?'dc-suggested dc-route-best':tied?'dc-conditional':'dc-route-neutral'}`,(best?'★':tied?'◇':'◆')+' '+label);
+ const reason=`${best?l.best:tied?l.tie:meaningful?l.title:l.neutral}: ${l.title} ${result.position} · ${l.fit} ${result.fit} / ${l.risk} ${result.risk} · ${pathReasonRows(result,l).join(' · ')} · ${l.note}`;
+ marker.title=reason;
+ if(canExplain){
+  const help=el('div','dc-route-help',reason);
+  const local=(tile.ownerDocument.documentElement.lang||'en').toLowerCase().startsWith('it');
+  help.setAttribute('popover','auto');
+  help.setAttribute('role','region');
+  help.setAttribute('aria-label',local?'Motivo del consiglio':'Recommendation details');
+  marker.type='button';
+  marker.classList.add('dc-route-help-toggle');
+  marker.popoverTargetElement=help;
+  marker.setAttribute('aria-label',`${l.title} ${result.position} · ${label} · ${local?'Mostra il motivo':'Show the reason'}`);
+  marker.addEventListener('click',event=>event.stopPropagation());
+  tile.append(help);
+ }else{
+  marker.setAttribute('role','img');
+  marker.setAttribute('aria-label',reason);
+ }
+ if(anchor===relic){reward.classList.add('dc-route-marker-host');relic.classList.add('dc-route-marker-anchor');marker.classList.add('dc-route-relic-marker');relic.after(marker);}else{anchor.classList.add('dc-route-marker-host','dc-route-marker-anchor');anchor.append(marker);}
+}
+// Renderer resilience: the native hook is preferred. A passive main-code
+// observer fills missing markers when the native route section is skipped,
+// throws, or gets replaced by the desktop renderer. No game commands.
+function routeTiles(page){
+ const all=[...page.querySelectorAll('.routes [data-encounter]')];
+ return all.filter(tile=>{const start=tile.querySelector('[data-do="start"]');return visible(start,tile)&&!start.disabled&&!start.hasAttribute('disabled')&&start.getAttribute('aria-disabled')!=='true';});
+}
+function routeFallback(api,contextFor){
+ if(typeof MutationObserver!=='function'||!document.body)return;
+ let timer=null,active=false,lastPage=null;
+ function repaint(){
+  timer=null;if(active)return;
+  const page=document.querySelector('.route-page');if(!page?.isConnected||!visible(page,page)||api.options?.route_advice===false)return;
+  if(typeof api.screen!=='function'||api.screen()!=='routes')return;
+  const tiles=routeTiles(page);if(!tiles.length)return;
+  // Do not suppress legitimate goal-owned icons from an older Expedition.
+  const marked=tile=>{const el=tile.querySelector('.dc-route-mark,.exp-route-icon');if(!el||!visible(el,tile))return false;const start=tile.querySelector('[data-do="start"]');const startWidth=start?.getBoundingClientRect?.().width;return !startWidth||!el.getBoundingClientRect||el.getBoundingClientRect().width>0;};
+  lastPage=page;if(tiles.every(marked))return;
+  active=true;lastPage=page;
+  const l=pathStrings(locale()==='it'),paths=tiles.map((node,i)=>({position:i+1,...visiblePath(node,{})}));
+  try{
+   let context=null;try{context=contextFor()}catch(error){console.warn('Codex route context',error?.message);}
+   let ranked=null;try{if(context){mergeGoals(paths);ranked=rankPaths(paths,context,api.state?.()?.run||{});}}catch(error){console.warn('Codex route fallback scoring',error?.message);}
+   for(const [i,tile] of tiles.entries()){
+    if(marked(tile))continue;
+    clearRouteMark(tile);
+    const result=ranked?.list.find(r=>r.position===i+1)||{position:i+1,visibleReward:paths[i].reward,fit:0,risk:0,score:0,knownReward:false,riskDetails:[]};
+    try{addRouteMark(tile,result,l,{best:ranked?.best===i+1,tied:ranked?.tie&&result.score===ranked.list[0]?.score,meaningful:ranked?.meaningful});}
+    catch(error){console.warn('Codex route fallback paint',error?.message);}
+    // If desktop styling or an earlier marker suppresses the span, apply
+    // scoped explicit visibility to the Codex-owned marker alone.
+    const marker=tile.querySelector('.dc-route-mark');
+    if(marker){marker.style.setProperty('display','inline-flex','important');marker.style.setProperty('visibility','visible','important');marker.style.setProperty('opacity','1','important');}
+   }
+   if(ranked&&context)document.dispatchEvent(new CustomEvent('duelist-codex:route-fallback-result:v1',{detail:{export:makeRouteExport(context,ranked,api.state?.()?.run||{},api.mods)}}));
+  }finally{active=false;}
+ }
+ function enqueue(){if(timer!==null)return;timer=setTimeout(repaint,80);}
+ const observer=new MutationObserver(records=>{if(active||typeof api.screen!=='function'||api.screen()!=='routes')return;const page=document.querySelector('.route-page');if(!page){lastPage=null;return;}if(page!==lastPage||records.some(r=>page.contains(r.target)||[...r.addedNodes].some(n=>n===page||n.contains?.(page))))enqueue();});
+ observer.observe(document.body,{childList:true,subtree:true});document.addEventListener('codex-expedition:goal-changed:v1',enqueue);enqueue();
 }
 
 
 /* Official code/main.js entry; this is bundled with engine.js and ui.js. */
 const REQUEST='duelist-codex:request-context:v1';
+
+// Public deck-builder view reconciliation. The native view is physical and
+// generated cards may not be present in content.cards yet.
+function reconcileNativeDraft(run,content,view){
+  if(!view||!Array.isArray(view.cards)||!Array.isArray(view.selected)||!Array.isArray(run?.pool)||!Array.isArray(run?.selected)||view.cards.length!==run.pool.length)return null;
+  if(view.round!=null&&Number(view.round)!==Number(run.round||0)||view.duelist!=null&&Number(view.duelist)!==Number(run.character||0))return null;
+  const selected=new Set(run.selected),seen=new Set(),viewSelected=new Set(view.selected);
+  if(selected.size!==run.selected.length||viewSelected.size!==view.selected.length||viewSelected.size!==selected.size||[...viewSelected].some(i=>!selected.has(i)))return null;
+  const byNative=new Map();
+  for(const row of view.cards){
+    if(!row||!Number.isSafeInteger(row.index)||row.index<0||row.index>=run.pool.length||seen.has(row.index)||!Number.isSafeInteger(row.id)||row.id<=0||row.id!==asId(run.pool[row.index])||Boolean(row.inDeck)!==selected.has(row.index)||!Number.isSafeInteger(row.type)||row.type<=0||!Number.isInteger(row.level)||row.level<0||row.level>13||typeof row.name!=='string'||!row.name.trim()||typeof row.desc!=='string'||Boolean(row.extra)!==Boolean(row.type&(64|8192|8388608|67108864)))return null;
+    seen.add(row.index);
+    const normalized={id:row.id,name:row.name,desc:row.desc,typeName:typeof row.typeName==='string'?row.typeName:'',type:row.type,level:row.level,race:typeof row.race==='string'?row.race:'',attribute:typeof row.attribute==='string'?row.attribute:'',archetypes:Array.isArray(row.archetypes)?row.archetypes.map(Number).filter(x=>Number.isSafeInteger(x)&&x>0&&x<=65535):[]};
+    const old=byNative.get(row.id);if(old&&JSON.stringify(old)!==JSON.stringify(normalized))return null;
+    byNative.set(row.id,normalized);
+  }
+  const base=byIdIndex(content),changed=new Map(),missing=[],mismatches=[];
+  for(const row of byNative.values()){
+    const old=base.get(row.id),data=old?.data||{};
+    // Preserve the printed material line when the native view differs only in whitespace.
+    // Never use the catalogue text if the actual text changes substantively.
+    const canon=typeof old?.desc==='string'&&old.desc.replace(/\s+/g,' ').trim()===row.desc.replace(/\s+/g,' ').trim()?old.desc:row.desc;
+    const next={...old,id:row.id,name:row.name,desc:canon,type:row.typeName||old?.type||'',level:row.level,race:row.race||old?.race||'',attribute:row.attribute||old?.attribute||'',data:{...data,code:row.id,type:row.type,level:(Number(data.level)&~255)|row.level,setcodes:row.archetypes}};
+    // ctx.cards() ATK/DEF are adjusted by relics. Never substitute those
+    // values for printed stats; new cards without catalog data are unknown.
+    if(!old){next.nativeStatsUnknown=true;missing.push(row.id);}
+    else if(old.name!==next.name||old.desc!==next.desc||old.type!==next.type||Number(old.level||0)!==next.level||old.race!==next.race||old.attribute!==next.attribute||Number(data.type)!==next.data.type||JSON.stringify(data.setcodes||[])!==JSON.stringify(next.data.setcodes))mismatches.push(row.id);
+    else continue;
+    changed.set(row.id,next);
+  }
+  const fingerprint=JSON.stringify([...byNative.values()].sort((a,b)=>a.id-b.id));
+  const diagnostics={status:'verified-native-draft',physicalCount:seen.size,selectedCount:selected.size,missing,mismatches};
+  if(!changed.size)return {content,fingerprint,diagnostics};
+  const cards=array(content.cards).map(c=>changed.get(asId(c.id))||c);
+  for(const id of missing)cards.push(changed.get(id));
+  return {content:{...content,cards},fingerprint,diagnostics};
+}
+
 function installMain(api){
   const options=api.options||{};
-  let memo=null;
+  let memo=null,compactShopRoot=null,nativeCollectionMemo=null,lastNativeDraft=null;
+  const learnSession=learnCreate(learnStorage(),()=>{memo=null;document.dispatchEvent(new CustomEvent('duelist-codex:learn-changed:v1'));});
   const safeState=()=>typeof api.state==='function'?api.state():{};
   const safeContent=()=>typeof api.content==='function'?api.content():{};
-  const contextFor=(run=safeState()?.run,content=safeContent())=>{
+  const contextFor=(run=safeState()?.run,content=safeContent(),nativeView=undefined)=>{
     if(!run||!content)return null;
+    const draft=typeof api.screen!=='function'||api.screen()==='draft';
+    if(!draft)lastNativeDraft=null;else if(nativeView!==undefined)lastNativeDraft=nativeView;
+    const reconciled=draft?reconcileNativeDraft(run,content,lastNativeDraft):null;
+    if(!reconciled)lastNativeDraft=null;
+    const draftFingerprint=reconciled?.fingerprint||null;
     const settings=safeState()?.settings||{};
     const markMap=getRunMarks(run,settings);
     // Native run object can be mutated in place by mark and deck UI. Include selected/pool contents.
-    const key=JSON.stringify([run.character,run.variant,run.round,run.loop,run.deck_rules,run.secret_challenge,run.secret_deck_minimum,run.challenge_level,run.mirror_copy,array(run.pool),array(run.selected),run.new_cards_from,array(run.artifacts),Object.entries(markMap).sort()]);
+    const key=JSON.stringify([run.started_at,run.history_id,NATIVE_FIELDS.map(field=>run[field]),run.new_cards_from,Object.entries(markMap).sort(),draftFingerprint]);
     if(memo?.content===content&&memo.run===run&&memo.key===key&&memo.cardCount===array(content.cards).length)return memo.context;
-    const context=buildContext(run,content,settings);context.cache=new Map();
+    const context=buildContext(run,reconciled?.content||content,settings);context.nativeDraftFingerprint=draftFingerprint;context.nativeDraftDiagnostics=reconciled?.diagnostics||{status:'base-catalog-only'};context.cache=new Map();context.physicalPool=array(run.pool).map(asId);context.selectedIndices=new Set(array(run.selected).filter(Number.isSafeInteger));
+    const nativeKey=nativeMemoKey(nativeSnapshot(run,context),context);context.nativeRevision=nativeKey;if(nativeCollectionMemo?.key===nativeKey&&options.native_affinity_auto!==false){context.nativeAffinityRows=nativeCollectionMemo.rows;context.nativeAffinityStatus=nativeCollectionMemo.status;}
+    context.expedition=expeditionEvidence(context);
     context.getScore=(id,location='deck')=>{const k=`${location}:${Number(id)}`;if(!context.cache.has(k))context.cache.set(k,scoreCard(id,context,{location}));return context.cache.get(k);};
+    context.learnOrder=(plan,candidate)=>candidate===context?learnPrioritize(plan,context,learnSession,learnCurrent(context,run,api)):plan;
     context.getEvolution=()=>context.evolution||(context.evolution=deckEvolution(context));
     context.getGuide=()=>context.guide||(context.guide=liveBuildPlan(context,id=>context.getScore(id,'deck')));
     memo={content,run,key,context,cardCount:array(content.cards).length};return context;
   };
-  const labSession={lesson:0,imported:null,replay:null,trace:null,liveNotes:[]};
+  document.addEventListener('codex-expedition:goal-changed:v1',()=>{memo=null;});
+  const nativeAffinity=createNativeAffinityProvider(api,()=>contextFor());
+  const queryNative=async(keys=[])=>{
+    const requested=contextFor(),key=nativeMemoKey(nativeSnapshot(safeState()?.run,requested,keys),requested);const result=await nativeAffinity(keys);
+    if(!keys.length&&options.native_affinity_auto!==false){const current=contextFor(),now=nativeMemoKey(nativeSnapshot(safeState()?.run,current),current);if(current&&key===now&&result.status!=='stale'){
+      nativeCollectionMemo={key,rows:result.status==='available'?result.rows:null,status:result.status};
+      current.nativeAffinityRows=nativeCollectionMemo.rows;current.nativeAffinityStatus=result.status;
+      // Cached guidance depends on the native tie-break, not the underlying strategic score.
+      current.guide=null;current.evolution=null;
+    }}return result;
+  };
+  document.addEventListener(NATIVE_WEIGHT_EVENT,event=>{
+    if(typeof event.detail?.accept!=='function')return;
+    event.detail.accept(queryNative(Array.isArray(event.detail.categoryKeys)?event.detail.categoryKeys:[]));
+  });
+  const labSession={lesson:0,imported:null,replay:null,trace:null,liveNotes:[],learn:learnSession};
   installLiveCoach(api,()=>contextFor(),labSession);
   const openLab=()=>{
     api.dialog(labLabels().title,'<section data-dc-lab-root></section>');
@@ -3061,12 +5960,14 @@ function installMain(api){
   }
   const openNews=()=>{const l=locale()==='it'?'Novità Codex':'What’s new · Codex';api.dialog(l,releaseNotesPanel(path=>typeof api.asset==='function'?api.asset(path):path).outerHTML);};
   document.addEventListener(CODEX_NEWS,openNews);
+  if(typeof api.page==='function')api.page({id:'news',title:locale()==='it'?'Novità Codex':'Codex patch notes',render(root){root.replaceChildren(releaseNotesPanel(path=>typeof api.asset==='function'?api.asset(path):path));}});
+  document.addEventListener('duelist-codex:compact-shop:v1',event=>{if(typeof event.detail?.accept==='function')event.detail.accept(Boolean(compactShopRoot?.isConnected));});
   // Cross-entry bridge: the deck-builder API deliberately gets a different interface from main.js.
   // This private event exposes only an immutable advice snapshot provider, no commands or save methods.
   document.addEventListener(REQUEST,event=>{
     if(typeof event.detail?.accept!=='function')return;
-    const c=contextFor();if(!c)return;
-    event.detail.accept({context:c,options:{showBadges:options.show_badges!==false,routeAdvice:options.route_advice!==false,coachLab:options.coach_lab!==false},mods:array(api.mods).map(x=>({id:x.id,version:x.version}))});
+    const c=contextFor(safeState()?.run,safeContent(),event.detail.nativeView);if(!c)return;
+    event.detail.accept({context:c,options:{showBadges:options.show_badges!==false,highlightNext:options.highlight_next!==false,nativeAuto:options.native_affinity_auto!==false,routeAdvice:options.route_advice!==false,coachLab:options.coach_lab!==false,deckPanelVisible:options.deck_panel_visible!==false,deckPanelExpanded:options.deck_panel_expanded===true},mods:array(api.mods).map(x=>({id:x.id,version:x.version}))});
   });
   const decorate=({root,run,content,addButton})=>{
     if(!root||!run||!Array.isArray(run.shop))return;
@@ -3074,6 +5975,7 @@ function installMain(api){
     const l=words(),visibleCards=[],visiblePacks=[];
     const packIndex=new Map(array(content?.packs).map(p=>[String(p.id),p]));
     for(const art of root.querySelectorAll('.product-art[data-shop-item]')){
+      if(art.closest('[hidden],[aria-hidden="true"]'))continue;
       const idx=Number(art.dataset.shopItem);if(!Number.isInteger(idx))continue;
       const item=run.shop[idx];if(!item)continue;
       const tile=art.closest('.shop-product');if(!tile)continue;
@@ -3104,34 +6006,57 @@ function installMain(api){
     const deduped=[...bestVisible.values()].sort(compareCodex);
     const packs=visiblePacks.sort((a,b)=>b.suggested-a.suggested||b.favorites-a.favorites||stable(a.packId,b.packId));
     root.querySelectorAll('.dc-shop-button,.dc-shop-news,.dc-shop-forge,.dc-shop-lab').forEach(x=>x.remove());
-    if(typeof addButton!=='function')return;
-    if(options.coach_lab!==false){const lab=addButton('Codex · Lab',openLab);if(lab)lab.classList.add('dc-shop-lab');}
-    const news=addButton(locale()==='it'?'Novità Codex':'What’s new',openNews);if(news){news.classList.add('dc-shop-news');news.title=locale()==='it'?'Leggi le novità illustrate':'Read illustrated release notes';}
-    if(options.forge_hints!==false&&array(api.mods).some(m=>m.id===FORGE_MOD)){
-      let opening=false;
-      const forgeButton=addButton(locale()==='it'?'Codex · Forgia':'Codex · Forge',async()=>{
-        if(opening)return;opening=true;
-        try{
-          const view=await readForgeView(api);
-          if(typeof api.screen==='function'&&api.screen()!=='shop')return;
-          const current=contextFor();if(!current)return;
-          const report=forgeAdvice(current,(id,location)=>current.getScore(id,location),view);
-          api.dialog(locale()==='it'?'Forgia · Codex':'Forge · Codex',forgeAdvicePanel(current,report).outerHTML);
-          bindExport(document.querySelector('[data-dc-panel="forge"]'),()=>makeExport(current,[],{mods:api.mods,scope:'forge',forge:report}));
-        }finally{opening=false;}
-      });
-      if(forgeButton){forgeButton.classList.add('dc-shop-forge');forgeButton.title=locale()==='it'?'Valuta le carte acquisibili e i sacrifici disponibili':'Review available acquisitions and eligible sacrifices';}
-    }
-    const relicCount=relicAdviceRows.filter(r=>r.recommendation!=='none').length;
-    const b=addButton(`Codex · ★${deduped.filter(x=>x.mark===1).length} ✦${deduped.filter(x=>x.recommendation==='suggested').length}${relicCount?' · Relic '+relicCount:''}`,()=>{
+    if(typeof addButton!=='function'){compactShopRoot=null;return;}
+    compactShopRoot=root;
+    const it=locale()==='it',withForge=options.forge_hints!==false&&array(api.mods).some(m=>m.id===FORGE_MOD);
+    let openingForge=false;
+    const openForge=async()=>{
+      if(openingForge)return;openingForge=true;
+      try{
+        const view=await readForgeView(api);
+        if(typeof api.screen==='function'&&api.screen()!=='shop')return;
+        const current=contextFor();if(!current)return;
+        const report=forgeAdvice(current,(id,location)=>current.getScore(id,location),view);
+        api.dialog(it?'Forgia · Codex':'Forge · Codex',forgeAdvicePanel(current,report).outerHTML);
+        bindExport(document.querySelector('[data-dc-panel="forge"]'),()=>makeExport(current,[],{mods:api.mods,scope:'forge',forge:report}));
+      }finally{openingForge=false;}
+    };
+    const b=addButton('✦ Codex',()=>{
       const panel=advicePanel(context,deduped,packs,'shop');appendShopRelicAdvice(panel,relicAdviceRows,{language:locale()});
       api.dialog(l.codex,panel.outerHTML);
-      // dialog is official API; all dynamic text was escaped by DOM textContent prior to serialization.
+      // Secondary tools live inside one optional hub, never in the native shop button row.
       const rendered=document.querySelector('[data-dc-panel="shop"]');
+      if(rendered){
+        bindSerializedPhotos(rendered);
+        const tools=el('details','dc-shop-tools'),actions=el('div','dc-shop-tool-actions');tools.append(el('summary','',it?'Altri strumenti Codex':'More Codex tools'),actions);
+        const tool=(label,className,fn)=>{const control=el('button',`dc-shop-tool ${className}`,label);control.type='button';control.addEventListener('click',fn);actions.append(control);};
+        if(options.coach_lab!==false)tool('Codex · Lab','dc-shop-lab',openLab);
+        if(withForge)tool(it?'Forgia':'Forge','dc-shop-forge',openForge);
+        let companion=false;document.dispatchEvent(new CustomEvent('codex-expedition:compact-route:v1',{detail:{accept(value){companion=value===true;}}}));
+        if(companion)tool('◇ Expedition','dc-shop-expedition',()=>{let accepted=false;document.dispatchEvent(new CustomEvent('codex-expedition:open-shop:v1',{detail:{root,accept(value){accepted=value===true;}}}));if(!accepted)api.toast?.(it?'Expedition non disponibile in questo negozio.':'Expedition unavailable in this shop.');});
+        rendered.prepend(tools);
+        appendNativeShop(rendered,context,deduped,relicAdviceRows,nativeAffinity,()=>contextFor(),()=>safeState()?.run?.shop);
+      }
       bindExport(rendered,()=>makeExport(context,deduped,{mods:api.mods,scope:'shop',packs,relicRows:relicAdviceRows}));
     });
     if(b){b.classList.add('dc-shop-button');b.title=l.hints;b.setAttribute('aria-label',l.hints);}
   };
   api.on('shop',decorate);
+  routeFallback(api,()=>contextFor());
+}
+function appendNativeShop(root,context,cards,relics,provider,contextFor,shopFor){
+ const it=locale()==='it',section=el('details','dc-deck-fold dc-native-affinity'),summary=el('summary','',it?'Affinità nativa · stock visibile':'Native affinity · visible stock'),btn=el('button','dc-button',it?'Calcola':'Calculate'),body=el('div','dc-small');btn.type='button';body.setAttribute('aria-live','polite');
+ const singles=cards.filter(row=>row.marketStatus==='available'),artifacts=relics.filter(row=>['available','cannot-afford'].includes(row.marketStatus));if(!singles.length&&!artifacts.length)return;
+ const signature=c=>JSON.stringify([c?.runRef,c?.pool,c?.deckIds,c?.marks,c?.round,c?.relics?.map(r=>r.key)]);const initial=signature(context),stock=JSON.stringify(shopFor());const fresh=()=>signature(contextFor())===initial&&JSON.stringify(shopFor())===stock;
+ section.append(summary,el('p','dc-small',it?'Pesi originali delle carte e delle reliquie visibili. Il peso reliquia (base × boost) riguarda lo slot pesato nel contesto attuale; le estrazioni tematiche, casuali e garantite sono separate. Non è una probabilità né un punteggio strategico.':'Original card and relic weights for visible stock. Relic weight (base × boost) is the current weighted-slot factor; themed, random and guaranteed draws are separate. It is not a probability or a strategic score.'),btn,body);root.append(section);
+ btn.addEventListener('click',async()=>{if(!fresh()){body.textContent=it?'Stock o mazzo cambiato: riapri Codex.':'Stock or deck changed: reopen Codex.';return;}btn.disabled=true;body.textContent=it?'Calcolo…':'Calculating…';const result=await provider([],singles.map(r=>r.cardId),artifacts.map(r=>r.relicId||r.key).filter(Boolean));if(!section.isConnected)return;btn.disabled=false;body.replaceChildren();if(result.status!=='available'||!fresh()){body.textContent=it?'Stock o mazzo cambiato, oppure dati non disponibili. Riapri Codex.':'Stock/deck changed, or native data unavailable. Reopen Codex.';return;}
+  for(const row of singles){const native=result.rows.get(row.cardId);if(!native)continue;const line=el('div','dc-native-row');line.append(el('span','',row.name),el('strong','',`×${native.weight.toFixed(2)}`));body.append(line);}
+  if(artifacts.length&&!result.relics?.size)body.append(el('p','',it?'Affinità reliquie non disponibile; consigli invariati.':'Native relic affinity unavailable; advice unchanged.'));
+  for(const row of artifacts){const key=row.relicId||row.key,native=result.relics?.get(key),factor=result.relicWeights?.get(key);if(!native&&!factor)continue;
+   const affinity=native?(native.relevant?native.matches+' '+(it?'copie affini (incl. preferite possedute)':'matching copies (incl. owned favorites)'):(it?'Nessuna regola di affinità':'No deck affinity rule')):'';
+   const weight=factor?`${it?'Peso nativo':'Native weight'} ${factor.base.toFixed(3)} × ${factor.boost.toFixed(3)} = ${factor.weight.toFixed(3)}${factor.retained?(it?' · conservata':' · retained'):factor.guaranteed?(it?' · garantita':' · guaranteed'):''}`:(it?'Peso nativo non disponibile':'Native weight unavailable');
+   body.append(el('p','',[row.name,affinity,weight].filter(Boolean).join(' · ')));}
+
+ });
 }
 export default installMain;

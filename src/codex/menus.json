@@ -1,0 +1,18 @@
+{
+  "main": [
+    {
+      "label": "Duelist Codex Lab",
+      "subtitle": "Build · Practice · Review",
+      "page": "lab",
+      "frame": "spell",
+      "art": "dc-lab"
+    },
+    {
+      "label": "Codex Patch Notes",
+      "subtitle": "What’s new · Release notes",
+      "page": "news",
+      "frame": "spell",
+      "art": "dc-news"
+    }
+  ]
+}

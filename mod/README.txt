@@ -1,38 +1,17 @@
-DUELIST CODEX 1.3.0 • YGO Rogue Duelist 0.2.70–0.2.71
+DUELIST CODEX 1.4.0 • YGORD 0.2.72
 
-INSTALLAZIONE / INSTALLATION
-1. Apri Mods nel menu principale e installa questo ZIP. / Open Mods and select this ZIP.
-2. Il gioco chiederà fiducia per gli entrypoint JavaScript. / Review and approve the JavaScript entries if desired.
-3. Per la prima prova usa un salvataggio separato; nessun file del gioco viene sovrascritto. / Use a separate save for testing.
-4. Sul salvataggio abituale, dopo il backup e la prova, scegli My normal save per visualizzare i tuoi preferiti già esistenti.
+IT
+In Mods scegli Installa una mod e seleziona lo ZIP integro. Scegli un salvataggio separato per la prima prova. Riavvia con le mod abilitate. Verifica che il codice sia quello atteso prima di confermare la fiducia.
 
-★ = preferito già impostato dal giocatore. / Your existing positive mark.
-✕ = carta da evitare già impostata dal giocatore. / Your existing negative mark.
-✦ = ipotesi consigliata dal Codex. / Contextual static suggestion.
-◇ = idea condizionale; controlla i materiali e il ruling. / Conditional; verify materials and rulings.
+Nel mazzo, apri la barra Codex. Il bordo oro indica una copia Main da aggiungere; il turchese un Extra compatibile. Il bordo rosa tratteggiato con − indica una copia da togliere. Tocca il nome per i dettagli. «Accetta» richiede al gioco di applicare lo scambio indicato. Se il gioco interrompe lo scambio, ricontrolla la selezione. I favoriti manuali restano protetti dagli scambi consigliati. Le affinità native si aggiornano automaticamente dopo una pausa; disattivabili nelle opzioni. A parità di valutazione strategica, le affinità disponibili possono cambiare l’ordine dei candidati.
 
-Shop (solo): i segnalini sono visibili sulle singole carte, prima di comprare. Il conteggio ★ nativo delle buste resta intatto.
-Il pulsante Codex accanto ai riferimenti dello shop mostra motivazioni, vincoli e buste con carte potenzialmente utili.
-Deckbuilding: il filtro e l'ordinamento Codex e la sezione espandibile mostrano le ipotesi; i segnalini ★ / ✕ nativi restano cliccabili come prima.
-Forge: le eccedenze sono solo suggerimenti prudenti sopra le 3 copie (mai carte selezionate necessarie o preferite). Non presume regole/prezzi di un'altra mod e non esegue scambi.
+Il percorso evidenziato combina ricompense e maledizioni visibili. ★ indica il migliore, ◇ i pari merito e ◆ gli altri. I punteggi rappresentano compatibilità e rischio, non probabilità. L’affinità di una busta non predice la pescata. Una reliquia in vendita non è una ricompensa gratuita.
 
-EN: The solo shop shows existing marks on singles, and a distinct badge for a contextual suggestion. Booster counts are possible cards, not opening odds.
-The deck builder gets an optional filter/sort, contextual advice and read-only markers and explicit Accept for native swaps. The Forge panel only suggests reviewing surplus copies, never exchanges them.
+In un duello della campagna in solitaria, premi Coach e apri il pannello per leggere il motivo. Il consiglio si basa sui controlli disponibili e sulle informazioni mostrate. Verifica costi, timing, protezioni, modifiche di altre mod e bersagli. Nessuna lettura delle carte coperte avversarie, nessun acquisto e nessuna giocata automatica. Il motore non simula tutti gli effetti. Il livello di affidabilità non è una percentuale di vittoria.
 
-Export JSON: un file/dato locale compatibile con lo schema v1 di YGOCC; contiene carte contrassegnate osservate e ipotesi statiche, mai vittorie o combo inventate. Nessun dato viene inviato in rete.
+EN
+Select the intact ZIP in Mods. Review the code before trusting it. Try a separate save first. Restart with mods enabled.
+Open the deck banner to inspect the proposed change. Gold marks the next Main copy, teal a compatible Extra and dashed red the outgoing copy. Accept applies the displayed edit through native controls. Check the selection after an interrupted edit. Native affinity automatically refreshes after edits, can be disabled, and only breaks strategic ties.
+Routes compare visible rewards and curses. ★ best; ◇ tied; ◆ other. The score reflects visible fit and risk only. Neither pulls nor wins are guaranteed. In solo campaign duels, open Coach and expand the reason. Verify timing, targets, costs, protection and legality in game. No autoplay, automatic purchases or external services.
 
-COMPATIBILITÀ / COMPATIBILITY
-- YGORD 0.2.70–0.2.71, cataloghi vanilla e All-in-One 3.0.39/3.1.0 (nessuna dipendenza obbligatoria); test di contratto/DOM con dati ufficiali, non un test in una run live.
-- IT/EN. Nessun acquisto o scambio automatico. Premi Accetta per usare le modifiche native al mazzo; nessun accesso a servizi esterni.
-- Le ipotesi dipendono da mazzo selezionato, carta firma del loadout, set code, riferimenti nel testo e condizioni note delle reliquie. Le condizioni sconosciute restano sconosciute; le Extra Deck restano condizionali. A inizio run individua coppie disponibili in collezione e abbinamenti nominali cross-engine; i lock stampati sono evidenziati.
-- Il motore non esegue script Lua né garantisce legittimità delle evocazioni; nessuna osservazione è promossa a win rate HAT.
-- Non decora Tag/online o Forge di altre mod; la Forgia è una sezione consultabile del Codex.
-- Reliquie silenziate, maledizioni dinamiche, misprint, card text modificato o summon lock: verifica manualmente il duello; nessuna promessa di applicabilità in campo.
-
-DISINSTALLAZIONE: disabilita o rimuovi il mod dal Mod Manager. I segnalini del gioco e gli altri mod restano invariati.
-
-1.1.0: Ordina Codex / Sort Codex toggles native sorting without altering the deck. Route advisor compares visible rewards and curses; no automatic choices or guaranteed individual pack pulls. Published ZIPs use native GitHub release updates.
-
-1.3.0: Dynamic card guide, copy targets, native Accept, structural Lua corroboration, printed target/material gates, complete package review, optional Forge, solo Coach and local Review. No autonomous play, purchases or trades. Advice remains a static hypothesis; game effects are not executed by Codex. If an earlier experimental version 2.x is installed, keep its save backup and install 1.3.0 manually in a separate test profile (the numerical version is lower).
-
-Full Deck Strategy (experimental): analyze the owned collection, compare complete plans and follow an optional one-step-at-a-time guide. No automatic wholesale deck replacement.
+Learn: opt-in local imports and local retention; paired reported evidence may only order already-valid static alternatives, never edit the deck automatically. No remote telemetry.

@@ -2,9 +2,9 @@
   "format": 1,
   "id": "duelist-codex",
   "name": "Duelist Codex",
-  "version": "1.3.0",
-  "game": "0.2.70",
-  "description": "Deckbuilding companion with evidence-aware suggestions, whole-collection strategy discovery, native one-click deck evolution, relic and path advice, optional solo Coach and local Review.",
+  "version": "1.4.0",
+  "game": "0.2.72",
+  "description": "Evidence-aware deckbuilding, physical Main and Extra guidance, relic and route fit, optional solo Coach and local Learn/Review.",
   "separateSave": true,
   "options": [
     {
@@ -23,10 +23,10 @@
     },
     {
       "id": "route_advice",
-      "label": "Show route advisor",
+      "label": "Show route fit scores",
       "type": "bool",
       "default": true,
-      "hint": "Compare only visible rewards and curses. No automatic route selection."
+      "hint": "Compare visible rewards, curses and Expedition goal beside visible relic rewards and route choices. No automatic route selection."
     },
     {
       "id": "relic_hints",
@@ -55,9 +55,50 @@
       "type": "bool",
       "default": true,
       "hint": "Optional visible-state hints and local feedback; never plays or reads hidden cards."
+    },
+    {
+      "id": "deck_panel_visible",
+      "label": "Show deck advice bar",
+      "type": "bool",
+      "default": true,
+      "hint": "Turn off the whole Codex toolbar. Card badges, filters and sorting remain available."
+    },
+    {
+      "id": "deck_panel_expanded",
+      "label": "Start with deck advice expanded",
+      "type": "bool",
+      "default": false,
+      "hint": "By default the advice is one compact row; tap Codex to expand or minimize."
+    },
+    {
+      "id": "highlight_next",
+      "label": "Highlight next card in the collection",
+      "type": "bool",
+      "default": true,
+      "hint": "Gold outline for the next physical copy to add; dashed red for an advised removal. No automatic changes."
+    },
+    {
+      "id": "native_affinity_auto",
+      "label": "Refresh original YGORD affinity automatically",
+      "type": "bool",
+      "default": true,
+      "hint": "Read-only after deck edits; breaks strategic ties only. Never changes weights, saves, marks, or the game RNG."
     }
   ],
   "changelog": [
+    {
+      "version": "1.4.0",
+      "date": "2026-12-30",
+      "notes": [
+        "Independent Main and Extra guidance with physical materials, live native draft reconciliation and hard gates for unsupported payoff access.",
+        "Deck Evolution compares before/after selected resource cycles, typed GY links, compatible materials and marginal role coverage.",
+        "Transverse Deck-to-GY revival paths can show selected nominal Synchro, Xyz and Fusion endpoints; exact contact-banish procedures and named LV progression are kept separate from conventional Fusion spells.",
+        "Expanded relic and route evidence, exact named recruitment and contextual temporary interaction; original game weights only break strategic ties.",
+        "Compact deck controls, native filters, route/relic badges and illustrated Home patch notes.",
+        "Optional Learn imports local records and can use explicitly enabled paired reported evidence to order already valid swaps; local persistence is opt-in. No automatic uploads or edits.",
+        "Coach connects enabled visible own-card actions to typed Builder links and optional prior observations from matching reported traces. No hidden information, automated play, learned action ranking or guaranteed combo."
+      ]
+    },
     {
       "version": "1.3.0",
       "date": "2026-12-29",

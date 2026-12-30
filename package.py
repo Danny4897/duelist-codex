@@ -15,12 +15,12 @@ if args.update_url:
     if u.scheme!='https' or u.netloc!='github.com' or u.query or u.fragment or not re.fullmatch(r'/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?',u.path): p.error('Use the HTTPS URL of the existing dedicated GitHub repository')
     manifest['updateUrl']=args.update_url.rstrip('/')
 output=args.output or root/f"Duelist-Codex-{manifest['version']}.zip"
-expected={'menus.json','mod.json','README.txt','code/main.js','code/deck-builder.js','code/opponent-select.js','ui/codex.css','i18n/it.json','assets/news/release-13-public-hero.png','assets/news/release-20-builder.png','assets/news/release-20-review.png','assets/news/release-21-live.png'}
+expected={'README.txt', 'assets/menu/dc-lab.jpg', 'assets/menu/dc-news.jpg', 'assets/news/release-140-builder.png', 'assets/news/release-140-overview.png', 'assets/news/release-140-relics.png', 'assets/news/release-140-review.png', 'code/deck-builder.js', 'code/main.js', 'code/opponent-select.js', 'code/python/commands.py', 'i18n/it.json', 'menus.json', 'mod.json', 'ui/codex.css'}
 actual={x.relative_to(mod).as_posix() for x in mod.rglob('*') if x.is_file()}
 assert actual==expected,actual
 with ZipFile(output,'w',compression=ZIP_DEFLATED,compresslevel=9) as z:
     for rel in sorted(actual):
-        zi=ZipInfo(rel,date_time=(2026,12,29,0,0,0)); zi.compress_type=ZIP_DEFLATED; zi.external_attr=(0o644&0xFFFF)<<16
+        zi=ZipInfo(rel,date_time=(2026,12,30,0,0,0)); zi.compress_type=ZIP_DEFLATED; zi.external_attr=(0o644&0xFFFF)<<16
         z.writestr(zi,(json.dumps(manifest,indent=2)+'\n').encode() if rel=='mod.json' else (mod/rel).read_bytes(),compresslevel=9)
 with ZipFile(output) as z: assert z.testzip() is None and set(z.namelist())==expected
 sha=hashlib.sha256(output.read_bytes()).hexdigest()

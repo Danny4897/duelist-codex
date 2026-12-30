@@ -1,0 +1,68 @@
+
+const fs=require('fs'),assert=require('node:assert/strict');
+const common=fs.readFileSync(process.argv[1],'utf8')+'\n'+fs.readFileSync('src/codex/card-semantics.js','utf8')+'\n'+fs.readFileSync('src/codex/learn.js','utf8')+'\n'+fs.readFileSync('src/codex/coach-learn.js','utf8');
+const mainSource=fs.readFileSync(process.argv[2],'utf8').replace(/^export default installMain;/m,''),deckSource=fs.readFileSync(process.argv[3],'utf8').replace(/^export default installDeck;/m,'');
+const x=new Function(common+'\n'+mainSource+'\nreturn {reconcileNativeDraft,buildContext,scoreCard,liveBuildPlan,materialHint};')();
+x.nativeDeckView=new Function(common+'\n'+deckSource+'\nreturn nativeDeckView;')();
+const J=63977008,Q=23571046,W=60800381,S=77075360,P=24094653,G=191000001;
+const base=(id,name,type,level,desc,atk,alias=0)=>({id,name,desc,type:'Effect Monster',level,race:'Warrior',attribute:'DARK',atk,data:{type,level,alias,setcodes:[],attack:atk}});
+const junk=base(J,'Junk Synchron',4129,3,'When this card is Normal Summoned: You can target 1 Level 2 or lower monster in your GY; Special Summon that target in Defense Position, but negate its effects.',1300);
+const quill=base(Q,'Quillbolt Hedgehog',33,2,'If this card is in your GY: You can Special Summon this card.',800,123);
+const warrior=base(W,'Junk Warrior',8225,5,'"Junk Synchron" + 1+ non-Tuner monsters\nIf this card is Synchro Summoned: It gains ATK.',2300);
+const speeder=base(S,'Junk Speeder',8225,5,'1 "Synchron" Tuner + 1+ non-Tuner monsters\nIf this card is Synchro Summoned: You can Special Summon as many "Synchron" Tuners as possible with different Levels from your Deck, in Defense Position.',1800);
+const poly={id:P,name:'Polymerization',desc:'Fusion Summon 1 Fusion Monster from your Extra Deck, using monsters from your hand or field as Fusion Material.',type:'Spell Card',data:{type:2,level:0}};
+const generated=base(G,'Generated Body',33,2,'You can Special Summon this card.',300);
+const pool=[J,Q,W,S,P,G,J],run={pool,selected:[0,1],round:2,character:477,card_marks:{},artifacts:[],deck_rules:{extra:15}};
+const originals=[junk,quill,warrior,speeder,poly,generated],native=(c,index)=>({id:c.id,index,name:c.name,desc:c.desc,typeName:c.type,type:c.data.type,level:c.level||0,race:c.race||'',attribute:c.attribute||'',archetypes:c.data.setcodes||[],extra:!!(c.data.type&(64|8192|8388608|67108864)),inDeck:run.selected.includes(index),atk:9999,def:9999});
+const nativeRows=()=>pool.map((id,i)=>native(originals.find(c=>c.id===id),i));
+const ctx={cards:nativeRows,deck:()=>nativeRows().filter(c=>c.inDeck),run:{round:2,duelist:477}};
+const content={cards:[junk,{...quill,level:4,data:{...quill.data,level:4}},poly],characters:[],artifactInfo:{}};
+let view=x.nativeDeckView(ctx),out=x.reconcileNativeDraft(run,content,view);
+assert.ok(out);assert.deepEqual(out.diagnostics.missing,[W,S,G]);assert.ok(out.diagnostics.mismatches.includes(Q));
+assert.equal(out.content.cards.find(c=>c.id===Q).data.alias,123);assert.equal(out.content.cards.find(c=>c.id===Q).atk,800);
+assert.equal(out.content.cards.find(c=>c.id===G).atk,undefined);assert.equal(out.content.cards.find(c=>c.id===G).nativeStatsUnknown,true);
+assert.equal(content.cards.length,3);assert.equal(content.cards[1].level,4);
+const c=x.buildContext(run,out.content);assert.equal(x.materialHint(c.index.get(W),c.deck,c).code,'materials-proxy');assert.equal(x.materialHint(c.index.get(S),c.deck,c).code,'materials-proxy');
+assert.equal(x.scoreCard(P,c,{location:'deck'}).warnings.some(w=>w.code==='fusion-payoff-unavailable'),true);
+const old=view;run.selected=[0,5];assert.equal(x.reconcileNativeDraft(run,content,old),null);
+const next=x.nativeDeckView(ctx);assert.equal(x.reconcileNativeDraft(run,content,next).diagnostics.selectedCount,2);
+assert.equal(x.reconcileNativeDraft(run,content,{...next,duelist:78}),null);
+const bad={...next,cards:next.cards.map((r,i)=>i===1?{...r,id:123}:r)};assert.equal(x.reconcileNativeDraft(run,content,bad),null);
+console.log('PASS native physical snapshot, native metadata mismatch correction, new Synchro cards, generated unknown stats, preserve aliases/printed atk, legal Junk Warrior/Speeder plan, hard Poly exclusion, stale selected rejection, duelist mismatch, invalid id rejection');
+
+const main=fs.readFileSync(process.argv[2],'utf8').replace(/^export default installMain;/m,'');
+global.document=new EventTarget();
+global.document.querySelector=()=>null;
+let commandCalls=0,resolvePending=null;
+const resultFor=snapshot=>({schema:1,source:'native-relic-affinity',kind:'deck-weight-not-shop-probability',rows:snapshot.candidateIds.map(id=>({id,weight:1,features:[],related:false})),categories:[],relics:[]});
+const api={options:{},state:()=>({run}),content:()=>content,screen:()=>screen,mods:[],on(){},page(){},command:async(name,snapshot)=>{assert.equal(name,'mod:duelist-codex:native_weights');commandCalls++;if(hold)return new Promise(r=>resolvePending=()=>r(resultFor(snapshot)));return resultFor(snapshot);}};
+let screen='draft',hold=false;
+new Function(common+'\n'+main+'\nfunction installLiveCoach(){};function routeFallback(){};return installMain;')()(api);
+const bridge=(nativeView)=>{let b;document.dispatchEvent(new CustomEvent('duelist-codex:request-context:v1',{detail:{...(nativeView===undefined?{}:{nativeView}),accept(v){b=v}}}));return b.context;};
+const weight=()=>{let p;document.dispatchEvent(new CustomEvent('duelist-codex:native-affinity:v1',{detail:{accept(v){p=v}}}));return p};
+(async()=>{
+ run.selected=[0,1];
+ const nativeView=x.nativeDeckView(ctx),first=bridge(nativeView);
+ assert.equal(first.nativeDraftDiagnostics.status,'verified-native-draft');
+ assert.equal(first.deckIds.length,2);
+ assert.equal(first.index.get(W).data.type,8225);
+ assert.equal(bridge(),first,'No-view event retains last valid native context');
+ assert.equal((await weight()).status,'available');
+ assert.equal(bridge().nativeAffinityStatus,'available');
+ assert.equal(commandCalls,1);
+ // Same pool and selection, changed public card effect: old weight is invalidated,
+ // fresh context sees change and native request is recomputed.
+ const changed={...nativeView,cards:nativeView.cards.map(r=>r.id===W?{...r,desc:r.desc+' Additional effect.'}:r)};
+ const second=bridge(changed);assert.notEqual(first,second);assert.equal(second.nativeAffinityRows,undefined);
+ assert.ok(second.index.get(W).desc.endsWith('Additional effect.'));
+ assert.equal((await weight()).status,'available');assert.equal(commandCalls,2);
+ hold=true;
+ const thirdView={...changed,cards:changed.cards.map(r=>r.id===W?{...r,desc:r.desc+' Third.'}:r)};
+ bridge(thirdView);const pending=weight();
+ const fourthView={...thirdView,cards:thirdView.cards.map(r=>r.id===W?{...r,desc:r.desc+' Fourth.'}:r)};
+ bridge(fourthView);resolvePending();assert.equal((await pending).status,'stale');hold=false;
+ run.selected=[0,5];const changedSelection=bridge(x.nativeDeckView(ctx));assert.equal(changedSelection.deckIds[1],G);
+ assert.equal(bridge(),changedSelection);
+ screen='shop';const shop=bridge();assert.equal(shop.nativeDraftDiagnostics.status,'base-catalog-only');
+ console.log('PASS actual main bridge default native affinity; no snapshot retains correct context; same-select metadata updates clear caches, native in-flight stale rejected; selected change and route/shop scope.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
