@@ -139,7 +139,7 @@ function installDeck(db){
   // Big collections: spend a short slice per event-loop turn. Commit one
   // complete result only if this exact draft, goal and mount are still active.
   let pendingJob=null;
-  function scheduleEvolution(context,root,ctx,render){
+  function scheduleEvolution(context,root){
     if(context.evolution?.state!=='pending'&&context.evolution)return;
     if(context.balance.main<context.planningMinimum||context.pool.length-context.deckIds.length<4||typeof performance==='undefined')return;
     if(pendingJob?.context===context&&pendingJob.root===root&&pendingJob.placeholder===context.evolution)return;
@@ -154,11 +154,9 @@ function installDeck(db){
         const result=iterator.next();
         if(result.done){
           pendingJob=null;context.evolution=result.value;
-          const original=root.querySelector('.dc-compact-body:not([hidden])'),offset=original?.scrollTop||0;
-          const focused=root.contains(document.activeElement)?document.activeElement?.getAttribute('aria-controls'):null;
-          render(root,ctx);
-          const updated=root.querySelector('.dc-compact-body:not([hidden])');if(updated)updated.scrollTop=offset;
-          if(focused)root.querySelector('[aria-controls="'+focused+'"]')?.focus({preventScroll:true});
+          // A fresh native render can have mounted the same draft while we worked.
+          // Commit only the evolution-dependent UI of the current mount.
+          activeRender.evolutionReady?.();
           return;
         }
       }while(performance.now()-start<9);
@@ -171,9 +169,11 @@ function installDeck(db){
     const bridge=readBridge(ctx,true);const wrapper=root.closest('[data-mod-deck-section="mod:duelist-codex:codex-advice"]');
     const visible=bridge?.options?.deckPanelVisible!==false;if(wrapper)wrapper.hidden=!visible;else root.hidden=!visible;
     if(!bridge?.context){if(visible)root.append(el('p','dc-small',l.unavailable));return;}
-    scheduleEvolution(bridge.context,root,ctx,render);
+    scheduleEvolution(bridge.context,root);
     refreshOrder(root,ctx,bridge);scheduleNative(root,ctx,bridge);const scroll=root.closest('.draft-scroll');
-    if(!visible){if(scroll)decorateDeckCards(scroll,bridge,Boolean(ctx.readOnly));watchCards(scroll,root,ctx);return;}
+    const decorate=()=>{if(scroll)decorateDeckCards(scroll,bridge,Boolean(ctx.readOnly));};
+    activeRender.evolutionReady=decorate;
+    if(!visible){decorate();watchCards(scroll,root,ctx);return;}
     if(panelOpen===null)panelOpen=bridge.options?.deckPanelExpanded===true;
     let companion=false;document.dispatchEvent(new CustomEvent('codex-expedition:compact-deck:v1',{detail:{accept(value){companion=value===true;}}}));compactDeckAvailable=companion;compactDeckRoot=root;
     if(!companion)expOpen=false;
@@ -190,22 +190,28 @@ function installDeck(db){
     }
     if(expHost){expHost.id='dc-expedition-body';expHost.dataset.dcExpeditionHost='';expeditionButton.type='button';expeditionButton.setAttribute('aria-controls',expHost.id);}
     const renderCompanion=()=>{if(!expHost?.isConnected)return;let accepted=false;expHost.replaceChildren();document.dispatchEvent(new CustomEvent('codex-expedition:render-deck:v1',{detail:{root:expHost,readOnly:Boolean(ctx.readOnly),accept(value){accepted=value===true;}}}));if(!accepted)expHost.append(el('p','dc-small',it?'Expedition non disponibile in questa schermata.':'Expedition unavailable here.'));};
-    const setPanel=which=>{panelOpen=which==='codex';expOpen=which==='expedition';body.hidden=!panelOpen;toggle.setAttribute('aria-expanded',String(panelOpen));toggle.setAttribute('aria-label',panelOpen?(it?'Riduci Codex':'Minimize Codex'):(it?'Espandi Codex':'Expand Codex'));toggle.setAttribute('aria-label',toggle.getAttribute('aria-label')+' · '+preview.textContent);chevron.textContent=panelOpen?'▴':'▾';if(expHost){expHost.hidden=!expOpen;expeditionButton.setAttribute('aria-expanded',String(expOpen));if(expOpen)renderCompanion();}hideGuideTooltip();};
-    const plan=bridge.context.getGuide?.(),pending=bridge.context.getEvolution?.().state==='pending',change=deckGuidance(bridge.context).proposal;
-    if(pending&&!plan?.extraNext){preview.append(el('span','dc-compact-label',it?'Confronto carte…':'Comparing cards…'));}
-    else if(change){
-      const entering=[change.add].flat().filter(Boolean),leaving=[change.remove].flat().filter(Boolean),card=entering[0]||leaving[0];
-      if(card){
-        const action=el('span','dc-compact-action');
-        const names=cards=>cards.map(c=>c.name).join(' + ');
-        if(leaving.length)action.append(el('span','dc-compact-card',(entering.length?'':'− ')+names(leaving)));
-        if(entering.length)action.append(el('span','dc-compact-card',(leaving.length?'→ ':'+ ')+names(entering)));
-        action.title=action.textContent;
-        preview.append(action);
-        if(Math.max(entering.length,leaving.length)>1)preview.append(el('span','dc-compact-count','×'+Math.max(entering.length,leaving.length)));
-      }
-    }else if(plan?.next||plan?.extraNext){const next=plan.next||plan.extraNext;const photo=compactCardPhoto(next.cardId,next.name);if(photo)preview.append(photo);const name=el('span','dc-compact-card',(next.stage==='temporary-slot'?'◇ ':planExtra(bridge.context.index.get(next.cardId))?'✦ Extra · ':'')+next.name);name.title=next.name;preview.append(name,el('span','dc-compact-count',`${next.selected}/${next.target}`));}else {const evolution=plan?.atMinimum?bridge.context.getEvolution?.():null;const hasUpgrade=Boolean(primaryChange(evolution));preview.append(el('span','dc-compact-label',hasUpgrade?(it?'Miglioria pronta':'Upgrade available'):plan?.atMinimum?(plan.extraStatus==='no-verified-materials'?(it?'Minimo raggiunto · Extra da verificare':'Minimum reached · Extra needs review'):(it?'Minimo raggiunto · nessuna miglioria verificata':'Minimum reached · no verified upgrade')):(it?'Mancano '+Math.max(1,(plan?.mainMinimum||20)-(plan?.mainCount||0))+' carte Main':'Need '+Math.max(1,(plan?.mainMinimum||20)-(plan?.mainCount||0))+' Main cards')));}
-    if(plan?.extraNext&&plan.next?.cardId!==plan.extraNext.cardId&&(change||plan.next)){const extra=el('span','dc-extra-next','✦ Extra · '+plan.extraNext.name);extra.title='Extra · '+plan.extraNext.name;preview.append(extra);}
+    const updateLabel=()=>toggle.setAttribute('aria-label',
+      (panelOpen?(it?'Riduci Codex':'Minimize Codex'):(it?'Espandi Codex':'Expand Codex'))+' · '+preview.textContent);
+    const setPanel=which=>{panelOpen=which==='codex';expOpen=which==='expedition';body.hidden=!panelOpen;toggle.setAttribute('aria-expanded',String(panelOpen));updateLabel();chevron.textContent=panelOpen?'▴':'▾';if(expHost){expHost.hidden=!expOpen;expeditionButton.setAttribute('aria-expanded',String(expOpen));if(expOpen)renderCompanion();}hideGuideTooltip();};
+    const updatePreview=()=>{
+      preview.replaceChildren();
+      const plan=bridge.context.getGuide?.(),change=deckGuidance(bridge.context).proposal;
+      if(bridge.context.evolution?.state==='pending'&&!plan?.extraNext){preview.append(el('span','dc-compact-label',it?'Confronto carte…':'Comparing cards…'));}
+      else if(change){
+        const entering=[change.add].flat().filter(Boolean),leaving=[change.remove].flat().filter(Boolean),card=entering[0]||leaving[0];
+        if(card){
+          const action=el('span','dc-compact-action');
+          const names=cards=>cards.map(c=>c.name).join(' + ');
+          if(leaving.length)action.append(el('span','dc-compact-card',(entering.length?'':'− ')+names(leaving)));
+          if(entering.length)action.append(el('span','dc-compact-card',(leaving.length?'→ ':'+ ')+names(entering)));
+          action.title=action.textContent;
+          preview.append(action);
+          if(Math.max(entering.length,leaving.length)>1)preview.append(el('span','dc-compact-count','×'+Math.max(entering.length,leaving.length)));
+        }
+      }else if(plan?.next||plan?.extraNext){const next=plan.next||plan.extraNext;const photo=compactCardPhoto(next.cardId,next.name);if(photo)preview.append(photo);const name=el('span','dc-compact-card',(next.stage==='temporary-slot'?'◇ ':planExtra(bridge.context.index.get(next.cardId))?'✦ Extra · ':'')+next.name);name.title=next.name;preview.append(name,el('span','dc-compact-count',`${next.selected}/${next.target}`));}else {const evolution=plan?.atMinimum?bridge.context.getEvolution?.():null;const hasUpgrade=Boolean(primaryChange(evolution));preview.append(el('span','dc-compact-label',hasUpgrade?(it?'Miglioria pronta':'Upgrade available'):plan?.atMinimum?(plan.extraStatus==='no-verified-materials'?(it?'Minimo raggiunto · Extra da verificare':'Minimum reached · Extra needs review'):(it?'Minimo raggiunto · nessuna miglioria verificata':'Minimum reached · no verified upgrade')):(it?'Mancano '+Math.max(1,(plan?.mainMinimum||20)-(plan?.mainCount||0))+' carte Main':'Need '+Math.max(1,(plan?.mainMinimum||20)-(plan?.mainCount||0))+' Main cards')));}
+      if(plan?.extraNext&&plan.next?.cardId!==plan.extraNext.cardId&&(change||plan.next)){const extra=el('span','dc-extra-next','✦ Extra · '+plan.extraNext.name);extra.title='Extra · '+plan.extraNext.name;preview.append(extra);}
+    };
+    updatePreview();
     compact.append(toggle);if(expeditionButton)compact.append(expeditionButton);root.append(compact,body);if(expHost)root.append(expHost);
     toggle.addEventListener('click',()=>setPanel(panelOpen?'none':'codex'));if(expeditionButton)expeditionButton.addEventListener('click',()=>setPanel(expOpen?'none':'expedition'));setPanel(expOpen?'expedition':panelOpen?'codex':'none');
     // Secondary actions are inside the expanded Codex surface. The standard native Sort menu also stays available.
@@ -213,9 +219,39 @@ function installDeck(db){
     const context=bridge.context,order=select?.value===sortKey?(a,b)=>compareGuide(a,b,context):select?.value==='mod:duelist-codex:codex-balance'?(a,b)=>compareBalance(a,b,context):(a,b)=>compareCodex(a,b,context),rows=unique(ctx.cards().map(c=>c.id)).map(id=>context.getScore(id,'deck')).filter(Boolean).filter(r=>r.owned>r.inDeck||r.mark===1).sort(order);
     const detail=el('details','dc-deck-fold'),total=rows.filter(r=>r.recommendation==='suggested').length;
     detail.append(el('summary','',`★ ${rows.filter(r=>r.mark===1).length} · ✦ ${total} — ${l.deck}`));
-    const panel=advicePanel(context,rows,[],'deck');detail.append(el('p','dc-small',it?'Guida mazzo: prossima carta, ✦ per priorità, ◇, neutre, ✕. La modalità ★ mette prima i preferiti manuali. Mazzo e filtri invariati.':'Build guide: next card, ✦ by priority, ◇, neutral, ✕. The ★ sort puts manual favorites first. Deck and filters stay unchanged.'));detail.append(panel);const health=balancePanel(context);const guide=liveGuidePanel(context),evolution=evolutionPanel(context,ctx);retainFold(evolution,'evolution');retainFold(guide,'guide');retainFold(health,'health');retainFold(detail,'advice');const quick=quickEvolutionPanel(context,ctx);if(quick)body.prepend(quick);if(evolution)body.append(evolution);if(guide)body.append(guide);expeditionMount=null;if(!companion){expeditionMount=el('div','dc-expedition-mount');const expedition=expeditionAdvice(context);if(expedition)expeditionMount.append(expedition);body.append(expeditionMount);}body.append(strategyView(context,ctx,strategyState));body.append(renderNativeAffinity(context));if(health)body.append(health);body.append(detail);
+    const panel=advicePanel(context,rows,[],'deck');detail.append(el('p','dc-small',it?'Guida mazzo: prossima carta, ✦ per priorità, ◇, neutre, ✕. La modalità ★ mette prima i preferiti manuali. Mazzo e filtri invariati.':'Build guide: next card, ✦ by priority, ◇, neutral, ✕. The ★ sort puts manual favorites first. Deck and filters stay unchanged.'));detail.append(panel);
+    const health=balancePanel(context),guide=liveGuidePanel(context);
+    retainFold(guide,'guide');retainFold(health,'health');retainFold(detail,'advice');
+    // Reserve the grid cell so the guide stays in the same column on desktop.
+    const slot=el('div','dc-small',it?'Confronto carte…':'Comparing cards…');
+    body.append(slot);
+    if(guide)body.append(guide);
+    const showEvolution=()=>{
+      const evolution=evolutionPanel(context,ctx),quick=quickEvolutionPanel(context,ctx);
+      retainFold(evolution,'evolution');
+      if(quick)body.prepend(quick);
+      if(evolution)slot.replaceWith(evolution);else slot.remove();
+    };
+    if(context.evolution?.state!=='pending')showEvolution();
+    else activeRender.evolutionReady=()=>{
+      // Preserve the actual controls, the pinned detail and its scroll position.
+      const anchor=guideAnchor||document.activeElement;
+      const tracked=anchor&&body.contains(anchor)?anchor:guide?.hasAttribute('open')?guide:null;
+      const top=tracked?.getBoundingClientRect?.().top;
+      updatePreview();
+      updateLabel();
+      showEvolution();
+      if(select?.value===sortKey){
+        rows.sort(order);
+        const list=panel.querySelector('.dc-list');
+        if(list)list.replaceChildren(...rows.filter(r=>r.recommendation!=='none'||r.mark!==0).slice(0,20).map(r=>cardRow(r,context)));
+      }
+      decorate();
+      if(top!=null)body.scrollTop+=tracked.getBoundingClientRect().top-top;
+    };
+    expeditionMount=null;if(!companion){expeditionMount=el('div','dc-expedition-mount');const expedition=expeditionAdvice(context);if(expedition)expeditionMount.append(expedition);body.append(expeditionMount);}body.append(strategyView(context,ctx,strategyState));body.append(renderNativeAffinity(context));if(health)body.append(health);body.append(detail);
     bindExport(panel,()=>makeExport(context,rows,{mods:bridge.mods,scope:'deck'}));
-    if(scroll)decorateDeckCards(scroll,bridge,Boolean(ctx.readOnly));watchCards(scroll,root,ctx);
+    decorate();watchCards(scroll,root,ctx);
   }});
 }
 export default installDeck;

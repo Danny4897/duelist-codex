@@ -3671,7 +3671,10 @@ function showGuideTooltip(anchor,card,context){
 function cardDetailName(item,context){
  const a=el('button','dc-guide-card-name');a.type='button';const photo=compactCardPhoto(item.cardId,item.name);if(photo)a.append(photo);a.append(el('span','dc-card-label',item.name),el('span','dc-question-inline','?'));a.setAttribute('aria-label',item.name+' · '+(locale()==='it'?'dettaglio carta':'card details'));
  const card=context.index.get(Number(item.cardId)),open=()=>showGuideTooltip(a,card,context),later=()=>{if(!guidePinned){clearTimeout(guideCloseTimer);guideCloseTimer=setTimeout(hideGuideTooltip,110);}};
- a.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')open();});a.addEventListener('pointerleave',later);a.addEventListener('focus',open);a.addEventListener('blur',later);
+ // A touch tap can focus the button before its click; opening an overlay at
+ // that point intercepts the click on compact viewports. Preview only on
+ // genuine hover or keyboard focus; the click itself pins the detail.
+ a.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch')open();});a.addEventListener('pointerleave',later);a.addEventListener('focus',()=>{if(a.matches(':focus-visible'))open();});a.addEventListener('blur',later);
  a.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();if(guideAnchor===a&&guidePinned){hideGuideTooltip();return;}open();guidePinned=true;if(guideTooltip){guideTooltip.dataset.pinned='true';guideTooltip.setAttribute('role','dialog');guideTooltip.setAttribute('aria-label',card?.name||item.name);}});
  a.addEventListener('keydown',event=>{if(event.key==='Escape'){hideGuideTooltip();event.stopPropagation();}});
  return a;

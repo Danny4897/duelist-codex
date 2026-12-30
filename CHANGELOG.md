@@ -16,6 +16,8 @@
 
 **Tap or hover for card details**
 
+Card details stay open and keyboard focus stays on the selected card when Deck Evolution finishes comparing swaps.
+
 ![Tap or hover for card details](https://raw.githubusercontent.com/Danny4897/duelist-codex/v1.4.0/docs/release-1.4.0/03-Dettaglio-carta.png)
 
 **Shop and route markers next to rewards**

@@ -1,6 +1,7 @@
 // Actual bundled Codex + official native CSS in a controlled Chromium viewport fixture. Companion events and card grid are fixtures, not a full native run.
 import {chromium as pw} from '../testdeps/node_modules/playwright/index.mjs';
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
 import path from 'node:path';
 const fixture=process.env.YGORD_FIXTURE_DIR||'../native-fixture';
 const aioZip=process.env.YGORD_AIO_FIXTURE_ZIP||path.join(fixture,'aio.zip');
@@ -23,15 +24,27 @@ for(const [w,h,touch] of [[320,640,true],[390,844,true],[430,932,true],[768,1024
  try{
  await p.setContent('<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;width:100%;height:100%;background:#102332;color:white;font:14px system-ui}#fixture{max-width:100%;padding:8px;box-sizing:border-box}.fixture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(65px,1fr));gap:4px;padding-top:5px}.fixture-card{height:94px;background:#1f4d5c;border:1px solid #6b9b9f;box-sizing:border-box;color:white;overflow:hidden;font-size:12px}.fixture-card img{width:24px;height:36px}</style></head><body><main id="fixture"><div class="draft-scroll"><section class="mod-deck-section" data-mod-deck-section="mod:duelist-codex:codex-advice"><div class="mod-deck-section-body" id="codex"></div></section><div class="collection-pane fixture-grid" id="cards"></div></div></main></body></html>');
  await p.addStyleTag({content:mobileCss});await p.addStyleTag({content:css});
- await p.evaluate(async ({content,run,mainSource,deckSource})=>{
+ // Keep natural scheduling on two viewports. On the others, let the user
+ // open a detail before releasing the real, time-sliced evolution calculation.
+ const holdEvolution=[320,390,430,768,1366].includes(w);
+ await p.evaluate(async ({content,run,mainSource,deckSource,holdEvolution})=>{
   document.addEventListener('codex-expedition:compact-deck:v1',e=>e.detail.accept(true));document.addEventListener('codex-expedition:render-deck:v1',e=>{e.detail.root.textContent='Expedition · Run goal';e.detail.accept(true);});const state={run,settings:{}};window.fixtureState=state;let section;let calls=0;
   const denied=()=>{calls++;throw Error('unexpected game mutation')};
   (await import(mainSource)).default({options:{native_affinity_auto:false},mods:[],screen:()=> 'draft',state:()=>state,content:()=>content,page(){},on(){},command:denied,dialog(){},go:denied,render:denied});
   (await import(deckSource)).default({addSection:x=>section=x,addButton(){},addSort(){},addTab(){}});
   const all=new Map(content.cards.map(c=>[c.id,c]));const ctx={cards:()=>run.pool.map((id,index)=>{const c=all.get(id);return {id,index,name:c.name,desc:c.desc,typeName:c.type,type:c.data.type,level:Number(c.level)||0,race:c.race,attribute:c.attribute,archetypes:c.data.setcodes||[],extra:Boolean(c.data.type&(64|8192|8388608|67108864)),inDeck:run.selected.includes(index)}}),deck:()=>run.selected.map(index=>({id:run.pool[index],index})),add:denied,remove:denied};
   const cards=document.querySelector('#cards');for(const [i,id] of run.pool.entries()){const c=all.get(id),button=document.createElement('button');button.className='cardbtn fixture-card';button.dataset.preview=id;button.dataset.pick=i;button.textContent=c.name;cards.append(button);}
-  section.render(document.querySelector('#codex'),ctx);window.fixtureCalls=()=>calls;
- },{content,run,mainSource:build('main'),deckSource:build('deck-builder')});
+  const timers=[],schedule=window.setTimeout;
+  if(holdEvolution)window.setTimeout=(callback,delay,...args)=>{
+   if(delay!==0)return schedule(callback,delay,...args);
+   timers.push(()=>schedule(callback,delay,...args));
+   return timers.length;
+  };
+  try{section.render(document.querySelector('#codex'),ctx);}
+  finally{window.setTimeout=schedule;}
+  window.resumeEvolution=()=>timers.splice(0).forEach(start=>start());
+  window.fixtureCalls=()=>calls;
+ },{content,run,holdEvolution,mainSource:build('main'),deckSource:build('deck-builder')});
  const h0=await p.locator('.dc-compact-header').boundingBox();const hidden=await p.locator('.dc-compact-body:not(.dc-expedition-host)').isHidden();
  const toggle=p.locator('.dc-compact-toggle');await toggle.focus();await p.keyboard.press('Enter');await p.locator('.dc-compact-body:not(.dc-expedition-host)').waitFor({state:'visible'});
  const box=await p.locator('.dc-compact-body:not(.dc-expedition-host)').boundingBox();
@@ -44,8 +57,44 @@ for(const [w,h,touch] of [[320,640,true],[390,844,true],[430,932,true],[768,1024
  }
 const before=await p.evaluate(()=>JSON.stringify(window.fixtureState));
  const overflow=await p.evaluate(()=>({page:document.documentElement.scrollWidth-window.innerWidth,header:[...document.querySelectorAll('.dc-compact-header button')].map(e=>({label:e.textContent.trim().slice(0,30),width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,overflow:e.scrollWidth-e.clientWidth})),body:document.querySelector('.dc-compact-body').scrollWidth-document.querySelector('.dc-compact-body').clientWidth}));
- const gt=p.locator('.dc-guide-toggle').first();await gt.focus();await p.keyboard.press('Enter');const guideExpanded=await gt.getAttribute('aria-expanded')==='true';const detail=p.locator('.dc-compact-body .dc-guide-card-name').first();let detailOK=false,tooltipRect=null;
- if(await detail.count()){await detail.scrollIntoViewIfNeeded();if(touch)await detail.tap();else await detail.click();await p.locator('.dc-guide-tooltip').waitFor({state:'visible'});tooltipRect=await p.locator('.dc-guide-tooltip').boundingBox();const close=p.locator('.dc-tip-close');if(await close.isVisible())await close.click();else await p.keyboard.press('Escape');detailOK=await p.locator('.dc-guide-tooltip').count()===0;}
+ const gt=p.locator('.dc-guide-toggle').first();await gt.focus();await p.keyboard.press('Enter');const guideExpanded=await gt.getAttribute('aria-expanded')==='true';
+ const detail=p.locator('.dc-live-guide .dc-guide-card-name:visible').first();
+ const tip=p.locator('.dc-guide-tooltip');
+ const mode=w===768?'keyboard':touch?'tap':'hover';
+ await detail.scrollIntoViewIfNeeded();
+ const name=await detail.locator('.dc-card-label').innerText();
+ if(mode==='keyboard'){await detail.focus();await p.keyboard.press('Enter');}
+ else if(mode==='tap')await detail.tap();
+ else await detail.hover();
+ await tip.waitFor({state:'visible'});
+ assert.equal(await tip.locator('.dc-tip-title').innerText(),name);
+ assert.equal(await tip.getAttribute('role'),mode==='hover'?'tooltip':'dialog');
+ if(holdEvolution){
+  assert.equal(await p.locator('.dc-evolution').count(),0);
+  await detail.evaluate(button=>{
+   window.detailAnchor=button;
+   window.openDetail=document.querySelector('.dc-guide-tooltip');
+   window.resumeEvolution();
+  });
+  await p.locator('.dc-evolution').waitFor({state:'attached'});
+  const state=await p.evaluate(async()=>{
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const button=window.detailAnchor,tip=window.openDetail;
+   return {connected:button.isConnected,open:tip.isConnected,
+    linked:button.getAttribute('aria-describedby')===tip.id,focused:button===document.activeElement};
+  });
+  console.log('DETAIL',w,mode,JSON.stringify(state));
+  assert.ok(state.connected&&state.open&&state.linked,'Evolution detached the card or closed its detail');
+  if(mode==='keyboard')assert.ok(state.focused,'Keyboard focus lost during evolution');
+  assert.equal(await tip.locator('.dc-tip-title').innerText(),name);
+  assert.equal(await gt.getAttribute('aria-expanded'),'true');
+ }
+ if(mode==='hover'){await detail.click();assert.equal(await tip.getAttribute('role'),'dialog');}
+ const tooltipRect=await tip.boundingBox();
+ assert.ok(tooltipRect&&tooltipRect.width>0&&tooltipRect.height>0);
+ if(mode==='keyboard')await p.keyboard.press('Escape');
+ else await tip.locator('.dc-tip-close').click();
+ const detailOK=await tip.count()===0;
  if(w===390||w===1366)await p.screenshot({path:path.join(output,'codex-'+w+'.png')});
  await toggle.focus();await p.keyboard.press('Enter');const afterHidden=await p.locator('.dc-compact-body:not(.dc-expedition-host)').isHidden();const expedition=p.locator('.dc-expedition-toggle');await expedition.click();const expeditionOK=await p.locator('.dc-expedition-host').isVisible()&&await p.locator('.dc-compact-body:not(.dc-expedition-host)').isHidden();await expedition.click();const mutated=before!==await p.evaluate(()=>JSON.stringify(window.fixtureState))||await p.evaluate(()=>window.fixtureCalls())!==0;
  const r={w,h,touch,hidden,afterHidden,bodyHeight:Math.round(box.height),bodyRatio:Math.round(box.height/h*100),headerHeight:Math.round(h0.height),overflow,detailOK,tooltipRect,mutated,expeditionOK,guideExpanded,axeViolations};
